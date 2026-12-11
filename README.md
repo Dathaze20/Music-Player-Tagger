@@ -1,5 +1,12 @@
 # My Music — Smart Music Player
 
+<p align="center">
+  <a href="https://github.com/Dathaze20/Music-Player-Tagger/releases/download/v1.9.14/MyMusic-v1.9.14.apk"><img src="docs/qr-download.png" width="220" alt="QR code to download My Music for Android"></a><br>
+  <b>Scan with your phone camera to download the app</b><br>
+  Already on your phone?<br>
+  <a href="https://github.com/Dathaze20/Music-Player-Tagger/releases/download/v1.9.14/MyMusic-v1.9.14.apk"><img src="https://img.shields.io/badge/Download_for_Android-4_MB-2ea44f?style=for-the-badge&logo=android&logoColor=white" alt="Download My Music for Android, 4 MB"></a>
+</p>
+
 ⭐ **If My Music is useful to you, please star this repo.** It helps other people find it. Want to support development? [Buy me a coffee](https://buymeacoffee.com/dathaze20j).
 
 **A music player first.** It plays the audio already on your phone — browse by artist, album, genre or playlist, queue and shuffle, background playback with lock-screen controls, an equalizer, synced lyrics that follow the song, favorites, search, and artwork throughout. Nothing is uploaded and nothing needs an account.
