@@ -7,6 +7,36 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.15
+
+A Delete button where you select songs, and the app stops claiming your files
+have been deleted when they have not.
+
+- **Delete is in the selection bar now.** Holding a song inside an album to
+  pick a few of them gave you **Edit Tags** and nothing else, so removing
+  three tracks from an album meant opening each one's tag editor and deleting
+  from inside it, one at a time. The bar now has a Delete button next to Edit
+  Tags and takes everything you have ticked in one go. Because it sits right
+  beside Edit Tags, it asks first and names what it is about to remove —
+  Android asks as well, but only after the app has committed to the list
+- **"The file is gone" no longer appears for files that are still there.** A
+  song that would not play could report *"… is not on the phone any more. The
+  file is gone but the library still lists it"* when the file was sitting
+  safely on the card. The app decided this from two things that cannot carry
+  it: whether the file could be reached by its raw path — which Android
+  refuses for plenty of perfectly good files on a memory card — and whether
+  opening it failed at all, without ever looking at *why* it failed. A card
+  that hiccuped, or a moment when Android said no, read exactly like a deleted
+  file. Now only the one error that actually means the file is missing says
+  so; anything else says the song would not open just now and may well be
+  fine, and a refusal says plainly that Android would not allow it
+- **The dead-file sweep no longer condemns healthy songs.** The same mistake
+  sat in *Find dead files*, which offers to delete everything it lists — and
+  deleting a song also throws away the tag edits you saved for it. Any
+  hiccup while checking a file was enough to put it on that list. It now
+  reports a file as dead only when the file is genuinely missing, so the worst
+  a passing error costs is one more scan instead of your work
+
 ## v1.9.14
 
 Three fixes: skipping works again after you come back to the app, tapping a

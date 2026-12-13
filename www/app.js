@@ -4396,6 +4396,12 @@ function _msRefreshUI() {
   if (lbl) lbl.textContent = total ? (cnt + ' of ' + total) : (cnt + ' selected');
   var btn = document.getElementById('msEditBtn');
   if (btn) btn.disabled = cnt === 0;
+  var delBtn = document.getElementById('msDeleteBtn');
+  if (delBtn) {
+    delBtn.disabled = cnt === 0;
+    delBtn.style.opacity = cnt === 0 ? '0.4' : '1';
+    delBtn.style.color = cnt === 0 ? 'var(--text-dim)' : 'var(--red)';
+  }
   var allBtn = document.getElementById('msAllBtn');
   if (allBtn) {
     allBtn.classList.toggle('hidden', !total);
@@ -4413,6 +4419,12 @@ function _msShowBar() {
   bar.innerHTML = '<button id="msCancelBtn" title="Cancel" aria-label="Cancel" style="' + plain + 'min-width:36px;">&times;</button>'
     + '<button id="msAllBtn" style="' + plain + '">All</button>'
     + '<span id="msBarLabel" style="flex:1;text-align:center;font-size:13px;color:var(--text);">0 selected</span>'
+    // Deleting what is picked belonged here all along. Without it the only way
+    // to clear a few songs out of an album was to open each one's tag editor
+    // and delete from inside it, one at a time.
+    + '<button id="msDeleteBtn" title="Delete selected" aria-label="Delete selected" style="'
+    + 'padding:7px 11px;border:1px solid var(--border);background:transparent;color:var(--text-dim);'
+    + 'border-radius:10px;font-size:14px;cursor:pointer;flex-shrink:0;" disabled>&#128465;</button>'
     + '<button id="msEditBtn" style="padding:7px 14px;background:var(--accent);border:none;color:#fff;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;flex-shrink:0;" disabled>&#9998; Edit Tags</button>';
   document.getElementById('app').appendChild(bar);
   document.getElementById('msCancelBtn').onclick = function() { _msExit(); };
@@ -4435,6 +4447,23 @@ function _msShowBar() {
     var sel = ids.map(function(id) { return songMap[id]; }).filter(Boolean);
     _msExit();
     openBulkEditModal(sel);
+  };
+  // Asked for by name, because this button sits next to Edit Tags and a
+  // mis-tap would take the whole album with it. Android asks as well, but only
+  // after the app has committed to the list.
+  document.getElementById('msDeleteBtn').onclick = function() {
+    var ids = Object.keys(_msSongIds || {});
+    if (!ids.length) return;
+    var sel = ids.map(function(id) { return songMap[id]; }).filter(Boolean);
+    if (!sel.length) return;
+    var what = sel.length === 1
+      ? '“' + (sel[0].title || sel[0].fn) + '”'
+      : sel.length + ' songs';
+    if (!confirm('Delete ' + what + ' from the phone?\n\n'
+                 + 'The files are removed, not just the library entry. '
+                 + 'Android will ask you to confirm as well.')) return;
+    _msExit();
+    deleteSongsFromDevice(sel);
   };
 }
 
@@ -5989,16 +6018,36 @@ function explainUnplayable(song) {
 
     // Nothing there to play. The library entry outlived the file \u2014 a download
     // that was cleaned up, or a card that is not in the phone.
-    if (!d.opens && !d.pathExists) {
+    //
+    // This used to be "it did not open and pathExists is false", which said
+    // "the file is gone" far too readily. pathExists is false when there was no
+    // path to look at, and false again under scoped storage for a file sitting
+    // right there that the app may not reach by path \u2014 so on a phone it is
+    // false for plenty of songs that are perfectly fine, and any passing failure
+    // to open one was enough to declare it deleted.
+    //
+    // Only FileNotFoundException means what this sentence claims: MediaStore
+    // still lists the song and the file behind it is not there. A path we
+    // genuinely checked and genuinely did not find says the same thing.
+    if (!d.opens && (d.openErrorType === 'FileNotFoundException'
+                     || (d.pathChecked && !d.pathExists))) {
       return name + ' is not on the phone any more. The file is gone but the '
-           + 'library still lists it \u2014 a rescan will clear it out.';
+           + 'library still lists it \u2014 \u22ee on the artist list, Find dead files, '
+           + 'clears these out.';
     }
     if (d.pathExists && d.pathSize === 0) {
       return name + ' is an empty file (0 bytes). The download never started.';
     }
     if (!d.opens) {
-      return 'Android will not let the app read ' + name
-           + (d.openError ? ' \u2014 ' + d.openError : '.');
+      var why = d.openError ? ' \u2014 ' + String(d.openError).replace(/\.?$/, '.') : '.';
+      // Being refused and failing to read are different things, and saying
+      // "Android will not let the app read it" about a card that hiccuped
+      // sends people looking through permissions for a fault that is not there.
+      if (d.openErrorType === 'SecurityException') {
+        return 'Android will not let the app read ' + name + why;
+      }
+      return name + ' would not open just now' + why
+           + ' The file may still be there \u2014 worth trying again.';
     }
 
     // It is there and readable, so what is it? A download that failed \u0447\u0430\u0441\u0442\u043e

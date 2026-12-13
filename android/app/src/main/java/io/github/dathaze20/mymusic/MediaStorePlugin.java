@@ -1491,19 +1491,28 @@ public class MediaStorePlugin extends Plugin {
                 Context ctx = getContext();
 
                 // The file itself, if we can see it by path at all.
+                // pathChecked says whether this check means anything. With no
+                // path there is nothing to look at, and under scoped storage a
+                // path we do have is often unreadable even though the file is
+                // perfectly fine — so pathExists false on its own is not
+                // evidence that a file is gone, and must not be read as such.
                 try {
                     String p = rawPath.replace("file://", "");
                     if (!p.isEmpty()) {
                         File f = new File(p);
-                        r.put("pathExists",   f.exists());
+                        boolean exists = f.exists();
+                        r.put("pathChecked",  true);
+                        r.put("pathExists",   exists);
                         r.put("pathReadable", f.canRead());
-                        r.put("pathSize",     f.exists() ? f.length() : -1L);
+                        r.put("pathSize",     exists ? f.length() : -1L);
                     } else {
+                        r.put("pathChecked", false);
                         r.put("pathExists", false);
                         r.put("pathReadable", false);
                         r.put("pathSize", -1L);
                     }
                 } catch (Exception e) {
+                    r.put("pathChecked", false);
                     r.put("pathError", String.valueOf(e.getMessage()));
                 }
 
@@ -1520,7 +1529,13 @@ public class MediaStorePlugin extends Plugin {
                         try { got = is.read(head); } finally { is.close(); }
                     }
                 } catch (Exception e) {
+                    // The class is the part worth keeping. Only a
+                    // FileNotFoundException actually means the file behind the
+                    // MediaStore row is gone; a SecurityException or an I/O
+                    // error means something else entirely, and the message
+                    // text alone cannot be told apart reliably.
                     r.put("opens", false);
+                    r.put("openErrorType", e.getClass().getSimpleName());
                     r.put("openError", String.valueOf(e.getMessage()));
                 }
                 r.put("headBytes", got);
@@ -1619,8 +1634,16 @@ public class MediaStorePlugin extends Plugin {
             InputStream is = ctx.getContentResolver().openInputStream(Uri.parse(uri));
             if (is == null) return "missing";
             try { got = is.read(head); } finally { is.close(); }
-        } catch (Exception e) {
+        } catch (java.io.FileNotFoundException e) {
+            // The row outlived the file. This one is genuinely dead.
             return "missing";
+        } catch (Exception e) {
+            // Anything else — a SecurityException, an unmounted card, a passing
+            // I/O error — says nothing about whether the file is there, and the
+            // sweep offers to delete whatever it condemns. Deleting takes the
+            // song's saved tag edits with it, so a file that merely would not
+            // open this once must not be called dead.
+            return null;
         }
         if (got <= 0) return "empty";
 
