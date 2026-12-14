@@ -12,8 +12,6 @@ the commit subjects since the previous tag.
 The update notice comes back after you install one, and it no longer takes
 over the screen to say so.
 
-### In this version
-
 - The notice is now a small bubble under the menu button with its point on it,
   saying which version is out. Tap it to update. It fades on its own after
   about five seconds, and the menu button keeps a dot until you do update, so
