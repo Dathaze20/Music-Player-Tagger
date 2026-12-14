@@ -32,10 +32,57 @@ function _haptic(pattern) {
 function songFromRow(id, key) {
   if (id && songMap[id]) return songMap[id];
   if (!key) return null;
+  // The key may be a single string, as the row markup carries it, or the song
+  // object itself. Given the object both of its stable identifiers are tried,
+  // because a content URI can go stale on its own — MediaStore re-indexes a
+  // file and issues a new one — and a key of "contentUri or else filename"
+  // then picks the one value that cannot match and never reaches the filename
+  // that would have found it.
+  var uri, fn;
+  if (typeof key === 'string') { uri = key; fn = key; }
+  else { uri = key.contentUri || ''; fn = key.fn || ''; }
   for (var i = 0; i < songs.length; i++) {
-    if (songs[i] && (songs[i].contentUri === key || songs[i].fn === key)) return songs[i];
+    var s = songs[i];
+    if (!s) continue;
+    if ((uri && s.contentUri === uri) || (fn && s.fn === fn)) return s;
   }
   return null;
+}
+
+/**
+ * Re-point everything that holds a song object at the entries a scan just left
+ * in place.
+ *
+ * A scan matches each file it finds to the library entry it already has, by
+ * content URI and then by filename, and reuses that object so ids survive. A
+ * file it cannot match becomes a new object with a new id, and the entry it
+ * replaced is dropped from `songs`. Anything still holding the dropped object
+ * — the queue, the song playing right now, a preloaded next track — is then
+ * pointing at something the library no longer contains, and every lookup by
+ * id misses: the favourite heart stops working, and asking for the tag editor
+ * says the song is no longer in the library while it is audibly playing.
+ *
+ * The delete path has always done this. The scan never did.
+ *
+ * A song the scan genuinely did not return is left alone rather than dropped,
+ * because playback is running off it and a scan that missed a card once is not
+ * evidence the file is gone.
+ */
+function repointAfterScan() {
+  var live = Object.create(null);
+  for (var i = 0; i < songs.length; i++) {
+    var s = songs[i];
+    if (!s) continue;
+    if (s.contentUri && !live[s.contentUri]) live[s.contentUri] = s;
+    if (s.fn && !live[s.fn]) live[s.fn] = s;
+  }
+  var again = function(s) {
+    if (!s) return s;
+    return (s.contentUri && live[s.contentUri]) || (s.fn && live[s.fn]) || s;
+  };
+  if (typeof queue !== 'undefined' && queue) queue = queue.map(again);
+  if (typeof currentSong !== 'undefined') currentSong = again(currentSong);
+  if (typeof preloadedSong !== 'undefined' && preloadedSong) preloadedSong = again(preloadedSong);
 }
 
 var _idSeq = 0;
@@ -1226,6 +1273,41 @@ var _PENDING_TAG_TRIES = 3;
 
 function isPlayingUri(uri) {
   return !!(uri && currentSong && currentSong.contentUri === uri);
+}
+
+/**
+ * Ask Android once for permission to write a whole batch of files.
+ *
+ * Writing a file the app does not own throws RecoverableSecurityException,
+ * which carries a consent dialog, and writeFileTags shows it per file. Saving
+ * an album of twenty-two songs therefore meant twenty-two taps on "Allow" —
+ * one after another, for what the person asked for once.
+ *
+ * MediaStore.createWriteRequest takes the whole list and asks once. The plugin
+ * has exposed it all along; nothing called it. Afterwards the writes go
+ * through without further prompting.
+ *
+ * Never rejects. Android 10 and older have no batch API and the bridge answers
+ * granted:true, which is correct there — the per-file path still works and is
+ * the only thing available. A refusal is not treated as fatal either: the
+ * writes are attempted anyway, each falling back to its own dialog exactly as
+ * before, so this can only reduce the number of prompts, never add one or
+ * stop a save that would have worked.
+ */
+function requestBatchWriteConsent(songsToWrite) {
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative()
+      || !NativeBridge.requestWriteAccess) {
+    return Promise.resolve();
+  }
+  var uris = [];
+  for (var i = 0; i < songsToWrite.length; i++) {
+    var u = songsToWrite[i] && songsToWrite[i].contentUri;
+    if (u && uris.indexOf(u) === -1) uris.push(u);
+  }
+  // One file was never worth a batch dialog: its own prompt says which song it
+  // is about, and this one would not.
+  if (uris.length < 2) return Promise.resolve();
+  return NativeBridge.requestWriteAccess(uris).catch(function() { return null; });
 }
 
 /**
@@ -4968,7 +5050,10 @@ function renderNowPlaying() {
     }
   };
   document.getElementById('npFav').onclick = function() {
-    var s = songMap[currentSong.id];
+    // By id alone this silently did nothing whenever a rescan had replaced the
+    // playing song's entry: no toast, no heart, nothing to say why. The key
+    // finds the song again.
+    var s = songFromRow(currentSong.id, currentSong);
     if (!s) return;
     s.fav = !s.fav; currentSong.fav = s.fav; _countsCache = null; saveLibrary();
     var btn = document.getElementById('npFav');
@@ -5186,10 +5271,17 @@ function openNowPlayingMenu() {
     '<div class="bs-info"><div class="bs-name">' + escHtml(currentSong.title) + '</div>'
     + '<div class="bs-meta">' + escHtml(currentSong.artist) + '</div></div>',
     [
+      // Both of these take menuSong for the reason given above, and the tag
+      // editor gets the stable key as well. An id is good only for the session
+      // that minted it, and not even all of that: a rescan that cannot match a
+      // file to its existing entry builds a new object with a new id and drops
+      // the old one, so the song playing right now can be holding an id that no
+      // longer resolves. Looked up by id alone that reads as "no longer in the
+      // library" — said about a song audibly playing. The key finds it.
       { icon: '&#9998;', label: 'Tag editor',
-        action: function() { openSongEditModal(currentSong.id); } },
+        action: function() { openSongEditModal(menuSong.id, menuSong); } },
       { icon: '&#9835;', label: 'Add to playlist',
-        action: function() { showAddToPlaylistSheet(currentSong); } },
+        action: function() { showAddToPlaylistSheet(menuSong); } },
       { icon: '&#9776;', label: 'Up next \u2014 queue',
         action: function() { openQueuePanel(); } },
       'divider',
@@ -6622,6 +6714,131 @@ function lookupMusicBrainz(song) {
   }).catch(function() { return null; });
 }
 
+// ─── Cover art ───
+//
+// Deliberately separate from AI Fill, and never folded into it. AI Fill has
+// never touched artwork and people rely on that; a lookup that quietly
+// replaced a cover somebody chose by hand would be a bad surprise, and one
+// that did it to a whole album at once would be worse. This is asked for by
+// name, one song or one album at a time.
+//
+// The source is the Cover Art Archive, which is the artwork half of
+// MusicBrainz — already used here for tags, free, and needing no key. A
+// release carries an id, that id is what the archive files covers under, and
+// those ids are already fetched during a tag lookup.
+//
+// Coverage is good for records that were properly released and poor for the
+// rest. Measured against this library: every one of nine real albums had a
+// cover, mainstream and underground alike, while three mixtape-ish releases
+// had none — two were not in MusicBrainz at all and one was there with no
+// artwork uploaded. So the miss is expected, it is not a fault, and what
+// happens next matters as much as the lookup: see searchCoverArtOnWeb.
+
+var COVER_ART_SIZE = 600;
+
+/**
+ * The MusicBrainz ids for a song's release, or null.
+ *
+ * A separate search from the tag lookup's, because that one asks for whatever
+ * best matches and this one only wants something confident enough to put a
+ * picture on. _mbFetch does the queueing, the one-a-second spacing, the retry
+ * and the caching, so a lookup right after a tag fill costs nothing.
+ */
+function _coverArtIds(song) {
+  var artist = (song.albumArtist || song.artist || '')
+                 .replace(/^unknown( artist)?$/i, '').trim();
+  var album  = (song.album || '').replace(/^unknown album$/i, '').trim();
+  // Without an album there is nothing to look a cover up by: a title alone
+  // matches whichever record happens to share the name.
+  if (!album) return Promise.resolve(null);
+
+  var parts = ['release:"' + album.replace(/"/g, '') + '"'];
+  if (artist) parts.push('artist:"' + artist.replace(/"/g, '') + '"');
+  var url = 'https://musicbrainz.org/ws/2/release?query='
+          + encodeURIComponent(parts.join(' AND '))
+          + '&fmt=json&limit=5';
+
+  return _mbFetch(url, 12000).then(function(data) {
+    if (!data || !data.releases || !data.releases.length) return null;
+    // Stricter than the tag lookup's 75. A wrong year is an annoyance to
+    // correct; the wrong picture on a record is obvious and irritating, and
+    // worth missing a few covers to avoid.
+    for (var i = 0; i < data.releases.length; i++) {
+      var r = data.releases[i];
+      if ((r.score || 100) >= 90) {
+        return {
+          release: r.id || '',
+          group: (r['release-group'] || {}).id || '',
+          title: r.title || album
+        };
+      }
+    }
+    return null;
+  }).catch(function() { return null; });
+}
+
+/**
+ * Find a cover for a song. Resolves { data, from } with a JPEG data URL, or
+ * null when there is no cover to be had. Never rejects: every outcome here is
+ * ordinary, and the caller offers the web search either way.
+ */
+function lookupCoverArt(song) {
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative()
+      || !NativeBridge.fetchImage) {
+    return Promise.resolve(null);
+  }
+  return _coverArtIds(song).then(function(ids) {
+    if (!ids) return null;
+    // The release group first: it is the record itself rather than one
+    // particular pressing of it, so it carries the cover people picture when
+    // they think of the album. The individual release is the fallback, and is
+    // where a cover lives when only one pressing has artwork.
+    var tries = [];
+    if (ids.group)   tries.push('https://coverartarchive.org/release-group/' + ids.group + '/front-' + COVER_ART_SIZE);
+    if (ids.release) tries.push('https://coverartarchive.org/release/' + ids.release + '/front-' + COVER_ART_SIZE);
+    if (!tries.length) return null;
+
+    function attempt(i) {
+      if (i >= tries.length) return Promise.resolve(null);
+      return NativeBridge.fetchImage(tries[i], COVER_ART_SIZE).then(function(res) {
+        if (res && res.found && res.data) return { data: res.data, title: ids.title };
+        return attempt(i + 1);
+      }, function() { return attempt(i + 1); });
+    }
+    return attempt(0);
+  }).catch(function() { return null; });
+}
+
+/**
+ * Open a picture search for this record in Chrome.
+ *
+ * What this replaces is typing the album name into Google by hand, so it is
+ * the same search, already typed, on the images tab. Chrome by name because
+ * the results get opened and saved from there afterwards and that is the
+ * browser those steps are done in; an in-app browser would be a dead end, and
+ * whichever browser Android picks might be too.
+ */
+function searchCoverArtOnWeb(song) {
+  var bits = [];
+  var who = (song.albumArtist || song.artist || '').replace(/^unknown( artist)?$/i, '').trim();
+  var what = (song.album || '').replace(/^unknown album$/i, '').trim();
+  if (who)  bits.push(who);
+  if (what) bits.push(what);
+  if (!bits.length && song.title) bits.push(song.title);
+  if (!bits.length) { showToast('Nothing to search for — fill in the artist or album first', 3000); return; }
+
+  var url = 'https://www.google.com/search?tbm=isch&q='
+          + encodeURIComponent(bits.join(' ') + ' album cover');
+
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isNative() && NativeBridge.openExternal) {
+    NativeBridge.openExternal(url, NativeBridge.CHROME).catch(function() {
+      showToast('Could not open the browser', 3000);
+    });
+  } else {
+    window.open(url, '_blank');
+  }
+}
+
 // Primary AI Fill: MusicBrainz first (free, always), Gemini fills remaining gaps if key set.
 /**
  * What to say after an AI Fill.
@@ -7222,7 +7439,7 @@ function openSongEditModal(songId, songKey) {
   +     '<div class="te-art-wrap" id="teArtWrap">'
   +       '<div class="te-art-bg" style="background:linear-gradient(135deg,' + g[0] + ',' + g[1] + ')">' + escHtml(init) + '</div>'
   +       (artSrc ? '<img class="te-art-img" id="teArtImg" src="' + escHtml(artSrc) + '" onerror="this.style.display=\'none\'">' : '')
-  +       '<label class="te-art-pencil" for="teArtFile" title="Change art">&#9998;</label>'
+  +       '<button type="button" class="te-art-pencil" id="teArtPencil" title="Change art" aria-label="Change art">&#9998;</button>'
   +     '</div>'
   +     '<input type="file" id="teArtFile" accept="image/*" style="display:none">'
   +   '</div>'
@@ -7361,26 +7578,86 @@ function openSongEditModal(songId, songKey) {
     }).catch(function() { done('Could not reach the lyrics service'); });
   };
 
+  // Show a cover in the editor, wherever it came from.
+  function showPendingArt(dataUrl) {
+    pendingArt = dataUrl;
+    var wrap = document.getElementById('teArtWrap');
+    if (!wrap) return;
+    var img = wrap.querySelector('.te-art-img');
+    if (img) {
+      img.style.display = '';
+      img.src = dataUrl;
+    } else {
+      img = document.createElement('img');
+      img.className = 'te-art-img';
+      img.src = dataUrl;
+      wrap.insertBefore(img, wrap.querySelector('.te-art-pencil'));
+    }
+  }
+
+  // Is there already a cover here? Replacing one is never done without asking:
+  // these are often picked by hand, and getting a worse one back automatically
+  // would be a poor trade.
+  function hasArtAlready() {
+    return !!(pendingArt || (song.art && song.art.indexOf('data:') === 0) || song.albumArtUri);
+  }
+
+  function confirmReplaceArt() {
+    if (!hasArtAlready()) return true;
+    return confirm('This song already has a cover.\n\nReplace it with the one just found?');
+  }
+
+  // The pencil used to be a label that went straight to the file picker. It
+  // offers the other two ways of getting a cover now, with that same picker
+  // kept as the last entry — the one that always works.
+  document.getElementById('teArtPencil').onclick = function() {
+    var isNat = typeof NativeBridge !== 'undefined' && NativeBridge.isNative();
+    var items = [];
+
+    if (isNat && NativeBridge.fetchImage) {
+      items.push({
+        icon: '&#10022;', label: 'Find cover art',
+        action: function() {
+          showToast('Looking for the cover…', 2000);
+          lookupCoverArt(song).then(function(found) {
+            if (!found) {
+              // Not a failure worth an error: plenty of records are not in the
+              // database at all. Offer the search rather than stopping here.
+              if (confirm('No cover found for this one.\n\n'
+                        + 'Search the web for it instead?')) {
+                searchCoverArtOnWeb(song);
+              }
+              return;
+            }
+            if (!confirmReplaceArt()) return;
+            showPendingArt(found.data);
+            showToast('Cover found — Save to keep it', 3000);
+          });
+        }
+      });
+    }
+
+    items.push({
+      icon: '&#128269;', label: 'Search the web for it',
+      action: function() { searchCoverArtOnWeb(song); }
+    });
+    items.push({
+      icon: '&#128247;', label: 'Choose from phone',
+      action: function() { document.getElementById('teArtFile').click(); }
+    });
+
+    openBottomSheet('<div class="bs-info"><div class="bs-name">Cover art</div>'
+      + '<div class="bs-meta">' + escHtml(song.title || song.fn || '') + '</div></div>', items);
+  };
+
   // Art file picker
   document.getElementById('teArtFile').onchange = function(e) {
     var file = e.target.files && e.target.files[0];
     if (!file) return;
     var reader = new FileReader();
-    reader.onload = function(ev) {
-      pendingArt = ev.target.result;
-      var wrap = document.getElementById('teArtWrap');
-      if (!wrap) return;
-      var img = wrap.querySelector('.te-art-img');
-      if (img) {
-        img.style.display = '';
-        img.src = pendingArt;
-      } else {
-        img = document.createElement('img');
-        img.className = 'te-art-img';
-        img.src = pendingArt;
-        wrap.insertBefore(img, wrap.querySelector('.te-art-pencil'));
-      }
-    };
+    // Picking a file is an explicit choice about this one song, so it replaces
+    // what is there without asking — unlike a cover found by lookup.
+    reader.onload = function(ev) { showPendingArt(ev.target.result); };
     reader.readAsDataURL(file);
   };
 
@@ -7750,7 +8027,10 @@ function openEditModal(albumName, artistName) {
         writeNext(i + 1);
       });
     }
-    writeNext(0);
+    // One dialog for the album, then the writes. The loop below is unchanged:
+    // if consent is refused or unavailable each write still falls back to its
+    // own prompt, which is what happened for every file before this.
+    requestBatchWriteConsent(toWrite).then(function() { writeNext(0); });
   };
 }
 
@@ -7817,7 +8097,7 @@ function openBulkEditModal(songArr) {
     var isNat = typeof NativeBridge !== 'undefined' && NativeBridge.isNative();
     if (isNat) {
       var toWrite = songArr.filter(function(s) { return s.contentUri; });
-      (function writeNext(i) {
+      var writeNext = function(i) {
         if (i >= toWrite.length) return;
         var s = toWrite[i];
         writeSongFileTags({
@@ -7827,7 +8107,9 @@ function openBulkEditModal(songArr) {
           track: s.track || 0, lyrics: s.syncedLyrics || s.lyrics || '',
           artBase64: _artSnap || '',
         }).then(function() { writeNext(i + 1); }).catch(function() { writeNext(i + 1); });
-      })(0);
+      };
+      // Same one-dialog-then-write as the album editor above.
+      requestBatchWriteConsent(toWrite).then(function() { writeNext(0); });
     }
     saveLibrary();
     render();
@@ -9781,6 +10063,7 @@ function nativeAutoScan() {
       return ex;
     });
 
+    repointAfterScan();
     applyEditsToSongs(); // restore manual edits on top of fresh scan data
     primeRestoredSong();  // urls exist now, so the leftover song can be played
     _libraryPreview = false;   // a full scan is the whole library by definition

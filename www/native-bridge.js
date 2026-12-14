@@ -193,6 +193,19 @@ var NativeBridge = (function() {
       .catch(function() { return { granted: false }; });
   }
 
+  // Download a cover image and get it back as a data URL. Done natively
+  // because the Cover Art Archive redirects to archive.org and on to whichever
+  // numbered node holds the file, which a WebView fetch would need CORS for at
+  // every hop. Resolves { found:false } when there is simply no cover, and
+  // rejects only when something actually went wrong.
+  function fetchImage(url, size) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.fetchImage) {
+      return Promise.reject(new Error('fetchImage not available'));
+    }
+    return plugin.fetchImage({ url: url, size: size || 600 });
+  }
+
   // Request persistent write access to the SD card via SAF folder picker.
   // Must be called once; the chosen folder is remembered across app restarts.
   // Returns a promise resolving to { success, treeUri }.
@@ -337,10 +350,13 @@ var NativeBridge = (function() {
   }
 
   // Open a link in the browser. An APK link opened inside the WebView does nothing.
-  function openExternal(url) {
+  // `prefer` names a browser package to open it in — CHROME below — and is
+  // ignored by older plugin builds and when that browser is not installed, in
+  // which case the link opens the usual way.
+  function openExternal(url, prefer) {
     var plugin = getPlugin('MediaStore');
     if (!plugin || !plugin.openExternal) return Promise.reject(new Error('openExternal not available'));
-    return plugin.openExternal({ url: url });
+    return plugin.openExternal(prefer ? { url: url, prefer: prefer } : { url: url });
   }
 
   // What is on the clipboard. navigator.clipboard.readText() is not implemented
@@ -438,8 +454,12 @@ var NativeBridge = (function() {
            openWriteSettingsScreen: openWriteSettingsScreen,
            saveToDownloads: saveToDownloads, readClipboard: readClipboard,
            getAppVersion: getAppVersion, openExternal: openExternal,
+           // The package name Android knows Chrome by, so callers naming it do
+           // not each spell it out and drift apart.
+           CHROME: 'com.android.chrome',
            requestPermissions: requestPermissions, openAppSettings: openAppSettings,
            readAlbumArt: readAlbumArt, writeFileTags: writeFileTags,
+           fetchImage: fetchImage,
            vibrate: vibrate,
            requestWriteAccess: requestWriteAccess,
            requestSdCardAccess: requestSdCardAccess, getSdCardTreeUri: getSdCardTreeUri,

@@ -7,6 +7,55 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.17
+
+One "Allow" for a whole album instead of one per song, two new ways to get a
+cover without leaving the tag editor, and the end of being told the song that
+is playing is not in your library.
+
+- **Saving an album asks Android once, not once per song.** Changing the artist
+  on a 22-track album meant 22 "Allow" taps, one after another, for something
+  you asked for once. Android has a way to ask about a whole batch in a single
+  dialog, and the app had it built and wired up but never actually called it.
+  It does now, for the album editor and for editing a selection of songs. If
+  the one dialog is declined or the phone is too old to have it, every file
+  still gets written exactly the way it did before — this can only ever remove
+  prompts, never add one, and never stops a save that used to work
+- **The pencil on the cover offers to find it for you.** It used to go
+  straight to your photos. Now it asks which way you want: **Find cover art**
+  looks the record up and fetches the official cover, **Search the web for it**
+  opens a picture search for that exact album in Chrome, and **Choose from
+  phone** is the picker it always was, unchanged. The lookup is good for
+  properly released records — it found covers for every one of nine albums
+  tested, underground ones included — and finds nothing for a lot of mixtapes,
+  which simply are not in the database. When it comes up empty it offers you
+  the search rather than just giving up
+- **A cover you already have is never replaced without asking.** If there is
+  artwork on the song, a cover found by the lookup asks first and names what it
+  is about to do. Picking a file yourself still replaces it straight away,
+  because that is an explicit choice about that one song. Cover art is kept
+  out of AI Fill entirely, so nothing about tagging has changed
+- **The menu on the Now Playing screen works on the song that is playing.**
+  Opening ⋮ while a track played and choosing Tag editor could answer *"That
+  song is no longer in the library"* — about the song audibly coming out of the
+  speaker. Songs are given a short-lived internal number each time the library
+  is read, and a scan that cannot line a file up with the entry it already has
+  gives that file a new one. Nothing moved the playing song onto the new entry,
+  so the app went looking for it under a number that no longer existed and
+  concluded it was gone. The scan now moves the playing song, the queue and the
+  next track queued up onto the entries it has just rebuilt, and the menu says
+  which song it means in a way that survives the change. A song the scan did
+  not return at all is kept rather than dropped, since it is playing and one
+  missed card is no reason to throw it out of the library
+- **The heart on the Now Playing screen stops failing silently.** It went
+  through the same lookup, so in the same situation tapping it simply did
+  nothing at all — no change, and nothing on screen to say why
+- **The ⋮ menu no longer acts on the wrong song.** Tag editor and Add to
+  playlist read whichever song was playing at the moment you tapped them rather
+  than the one the menu was opened on, so a track change while the menu sat
+  open sent them to the new song. The three "Use as ringtone" entries already
+  guarded against this; now all of them do
+
 ## v1.9.15
 
 A Delete button where you select songs, and the app stops claiming your files

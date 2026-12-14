@@ -380,11 +380,35 @@ public class MediaStorePlugin extends Plugin {
             call.reject("Refusing to open a non-http(s) URL");
             return;
         }
+        // An optional preferred browser. Asked for by name: the link is a
+        // picture search whose results get opened and saved by hand
+        // afterwards, and that only works in the browser the person actually
+        // uses. Without this the link goes wherever ACTION_VIEW happens to
+        // lead, which on a phone with several browsers is a chooser or the
+        // wrong one entirely.
+        String prefer = call.getString("prefer", "");
         try {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (prefer != null && !prefer.isEmpty()) {
+                try {
+                    Intent pinned = new Intent(i);
+                    pinned.setPackage(prefer);
+                    getContext().startActivity(pinned);
+                    JSObject okPinned = new JSObject();
+                    okPinned.put("openedIn", prefer);
+                    call.resolve(okPinned);
+                    return;
+                } catch (android.content.ActivityNotFoundException nf) {
+                    // That browser is not installed, or is disabled. Falling
+                    // through is better than failing: the search still has to
+                    // happen, just somewhere else.
+                }
+            }
             getContext().startActivity(i);
-            call.resolve();
+            JSObject ok = new JSObject();
+            ok.put("openedIn", "");
+            call.resolve(ok);
         } catch (Exception e) {
             call.reject("Could not open the link: " + e.getMessage());
         }
@@ -488,6 +512,161 @@ public class MediaStorePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("readAlbumArt: " + e.getMessage());
         }
+    }
+
+    // ─── Fetching a cover from the web ────────────────────────────────────────
+
+    /**
+     * How this app introduces itself to MusicBrainz and the Cover Art Archive,
+     * both of which ask applications to say who they are and answer poorly to
+     * anything that does not. Read from the package so it cannot drift from
+     * the version actually installed.
+     */
+    private String userAgent() {
+        String v = "";
+        try {
+            android.content.pm.PackageInfo info = getContext().getPackageManager()
+                .getPackageInfo(getContext().getPackageName(), 0);
+            if (info.versionName != null) v = info.versionName;
+        } catch (Exception ignored) {}
+        return "MyMusic/" + (v.isEmpty() ? "1.0" : v)
+             + " ( https://github.com/Dathaze20/Music-Player-Tagger )";
+    }
+
+    /** Refuse anything that is not plainly an image, however it is labelled. */
+    private static boolean looksLikeImage(byte[] b, int n) {
+        if (n >= 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8
+                   && (b[2] & 0xFF) == 0xFF) return true;                    // JPEG
+        if (n >= 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P'
+                   && b[2] == 'N' && b[3] == 'G')  return true;              // PNG
+        if (n >= 6 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F') return true; // GIF
+        if (n >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F'
+                    && b[8] == 'W' && b[9] == 'E') return true;              // WEBP
+        return false;
+    }
+
+    /**
+     * Download a cover image and hand it back as a data URL.
+     *
+     * Done here rather than with fetch() in the WebView for two reasons. The
+     * Cover Art Archive answers with a redirect to archive.org and archive.org
+     * redirects again to whichever numbered node holds the file, so the bytes
+     * come from a host that cannot be known in advance; and a WebView fetch
+     * would have to be allowed by CORS at every one of those hops. Here there
+     * is no such policy to satisfy, and the redirect loop is the one already
+     * proven on the update download, which crosses hosts the same way.
+     *
+     * The result is re-encoded to a sane size: album art is stored as a data
+     * URL inside the library, so a four-megabyte original would bloat every
+     * save. Size is capped before decoding too — a decode is where a hostile
+     * or simply enormous file would do its damage.
+     */
+    @PluginMethod
+    public void fetchImage(PluginCall call) {
+        final String url = call.getString("url", "");
+        final int reqSize = Math.max(96, Math.min(1200, call.getInt("size", 600)));
+        if (url == null || !url.startsWith("https://")) {
+            call.reject("Refusing to fetch a non-https URL");
+            return;
+        }
+        call.setKeepAlive(true);
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String current = url;
+                int hops = 0;
+                while (true) {
+                    conn = (HttpURLConnection) new URL(current).openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(20000);
+                    conn.setReadTimeout(40000);
+                    conn.setRequestProperty("Accept", "image/*");
+                    // The Cover Art Archive asks that applications identify
+                    // themselves, the same as MusicBrainz does. The version
+                    // comes from the package rather than BuildConfig, which
+                    // this build does not generate.
+                    conn.setRequestProperty("User-Agent", userAgent());
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303
+                            || code == 307 || code == 308) {
+                        String next = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (next == null || ++hops > 5) throw new Exception("too many redirects");
+                        if (!next.startsWith("https://")) throw new Exception("redirected off https");
+                        current = next;
+                        continue;
+                    }
+                    // 404 is the ordinary answer for "no cover for this one",
+                    // so it is reported plainly rather than as a failure.
+                    if (code == 404) {
+                        conn.disconnect();
+                        JSObject none = new JSObject();
+                        none.put("found", false);
+                        call.setKeepAlive(false);
+                        call.resolve(none);
+                        return;
+                    }
+                    if (code != 200) throw new Exception("the server answered " + code);
+                    break;
+                }
+
+                final int MAX_BYTES = 8 * 1024 * 1024;
+                long declared = conn.getContentLength();
+                if (declared > MAX_BYTES) throw new Exception("that image is too large");
+
+                ByteArrayOutputStream raw = new ByteArrayOutputStream();
+                try (InputStream in = new BufferedInputStream(conn.getInputStream())) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        raw.write(buf, 0, n);
+                        if (raw.size() > MAX_BYTES) throw new Exception("that image is too large");
+                    }
+                }
+                byte[] bytes = raw.toByteArray();
+                if (bytes.length == 0) throw new Exception("it arrived empty");
+                if (!looksLikeImage(bytes, bytes.length)) throw new Exception("that was not an image");
+
+                android.graphics.Bitmap bmp =
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bmp == null) throw new Exception("could not read that image");
+
+                int w = bmp.getWidth(), h = bmp.getHeight();
+                android.graphics.Bitmap scaled = bmp;
+                if (w > reqSize || h > reqSize) {
+                    // Keep it square the way the rest of the art is, cropping
+                    // from the middle rather than squashing the picture.
+                    int min = Math.min(w, h);
+                    android.graphics.Bitmap sq = android.graphics.Bitmap.createBitmap(
+                        bmp, (w - min) / 2, (h - min) / 2, min, min);
+                    if (sq != bmp) bmp.recycle();
+                    scaled = android.graphics.Bitmap.createScaledBitmap(sq, reqSize, reqSize, true);
+                    if (scaled != sq) sq.recycle();
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out);
+                int outW = scaled.getWidth(), outH = scaled.getHeight();
+                scaled.recycle();
+
+                JSObject ret = new JSObject();
+                ret.put("found", true);
+                ret.put("width", outW);
+                ret.put("height", outH);
+                ret.put("data", "data:image/jpeg;base64,"
+                    + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+                call.setKeepAlive(false);
+                call.resolve(ret);
+            } catch (OutOfMemoryError oom) {
+                call.setKeepAlive(false);
+                call.reject("that image was too big to open");
+            } catch (Exception e) {
+                call.setKeepAlive(false);
+                call.reject("fetchImage: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
     }
 
     // ─── SAF (Storage Access Framework) for portable SD card ──────────────────
