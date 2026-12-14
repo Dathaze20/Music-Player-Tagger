@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = readFileSync(join(ROOT, 'www', 'app.js'), 'utf8');
 const BRIDGE = readFileSync(join(ROOT, 'www', 'native-bridge.js'), 'utf8');
+const CSS = readFileSync(join(ROOT, 'www', 'style.css'), 'utf8');
 const JAVA = readFileSync(join(ROOT, 'android', 'app', 'src', 'main', 'java',
   'io', 'github', 'dathaze20', 'mymusic', 'MediaStorePlugin.java'), 'utf8');
 const MANIFEST = readFileSync(join(ROOT, 'android', 'app', 'src', 'main',
@@ -259,6 +260,53 @@ describe('finding the cover', () => {
     expect(pick[1]).toBe('COVER_ART_SIZE');
   });
 
+  // Picking a cover from the gallery used to crop to the short side whatever
+  // the picture was, so a manually downloaded cover that was a little wider
+  // than it was tall came back with the ends of its words missing — the same
+  // defect the fetch path had, in the one place the person could see both.
+  it('a picked cover goes through the same squaring rule as a found one', () => {
+    const block = pickerBlock();
+    expect(block).toMatch(/artSquareSource\(/);
+    // And not the old unconditional crop to the short side.
+    expect(block).not.toMatch(/Math\.min\(img2\.width, img2\.height\)/);
+  });
+
+  it('the rule itself lives in one place', () => {
+    expect(SRC).toMatch(/function artSquareSource\(w, h\)/);
+    const tol = SRC.match(/var ART_SQUARE_TOLERANCE = (0?\.\d+);/);
+    expect(tol, 'app.js no longer defines ART_SQUARE_TOLERANCE').toBeTruthy();
+    const fn = extract('artSquareSource');
+    expect(fn).toContain('ART_SQUARE_TOLERANCE');
+    // No second copy of the number hiding in the function.
+    expect(fn).not.toMatch(/0\.1\d/);
+  });
+
+  it('and matches the number the native side uses', () => {
+    const js = SRC.match(/var ART_SQUARE_TOLERANCE = (0?\.\d+);/)[1];
+    const java = fetchImageBody().match(/longest \* (0?\.\d+)f?/)[1];
+    expect(Number(java)).toBe(Number(js));
+  });
+
+  it('keeps a nearly-square picture whole and crops a badly-shaped one', () => {
+    const squareSource = new Function(
+      `var ART_SQUARE_TOLERANCE = 0.15;\n${extract('artSquareSource')}; return artSquareSource;`)();
+    const whole = (w, h) => {
+      const s = squareSource(w, h);
+      return s.sw === w && s.sh === h;
+    };
+    expect(whole(600, 550), '600x550 should be stretched, not cut').toBe(true);
+    expect(whole(550, 600), 'taller than wide, same rule').toBe(true);
+    expect(whole(1200, 1200)).toBe(true);
+    expect(whole(1000, 900)).toBe(true);
+    expect(whole(1000, 840), '16% out should be cropped').toBe(false);
+    expect(whole(1200, 676)).toBe(false);
+    // A crop is centred and square.
+    const c = squareSource(1200, 676);
+    expect(c.sw).toBe(676);
+    expect(c.sh).toBe(676);
+    expect(c.sx).toBe((1200 - 676) / 2);
+  });
+
   it('and at the same quality', () => {
     const q = pickerBlock().match(/toDataURL\('image\/jpeg', (0\.\d+)\)/);
     expect(q, 'the picker no longer encodes to JPEG').toBeTruthy();
@@ -359,14 +407,22 @@ describe('finding the cover', () => {
 describe('squaring a found cover without asking anything', () => {
   it('asks only about replacing art that is already there', () => {
     const menu = extract('openCoverArtMenu');
-    const confirms = menu.match(/confirm\(/g) || [];
+    const asks = menu.match(/askConfirm\(/g) || [];
     // One for "there is already a cover here", one for "not in the database,
     // search the web instead". Nothing about shape, size or quality.
-    expect(confirms.length).toBe(2);
+    expect(asks.length).toBe(2);
     expect(menu).toMatch(/Replace it with the one just found\?/);
     expect(menu).not.toMatch(/not square/);
     expect(menu).not.toMatch(/parental advisory/i);
     expect(menu).not.toMatch(/will look soft/);
+  });
+
+  // The system dialog draws a white box in a dark app and looks like a fault
+  // rather than a question.
+  it('asks in the app\'s own dialog, not the system one', () => {
+    const menu = extract('openCoverArtMenu');
+    expect(menu).not.toMatch(/(?<!ask)confirm\(/);
+    expect(SRC).toMatch(/function askConfirm\(/);
   });
 
   it('does not put a pixel count in front of the replace decision', () => {
@@ -389,8 +445,20 @@ describe('existing art is never replaced silently', () => {
     const menu = extract('openCoverArtMenu');
     expect(menu).toMatch(/opts\.hasArt && opts\.hasArt\(\)/);
     expect(menu).toMatch(/Replace it with the one just found\?/);
-    // The confirm has to gate the apply, not merely appear near it.
-    expect(menu).toMatch(/!confirm\([\s\S]*?\)\) return;\s*opts\.apply/);
+    // The answer has to gate the apply, not merely be asked near it. The
+    // dialog cannot block the way the system one did, so the apply has to sit
+    // inside the branch taken when the answer came back yes.
+    expect(menu).toMatch(/if \(!yes\) return;\s*opts\.apply/);
+  });
+
+  it('keeping yours means nothing is applied at all', () => {
+    const menu = extract('openCoverArtMenu');
+    const gate = menu.indexOf('if (!yes) return;');
+    const apply = menu.indexOf('opts.apply(found.data)');
+    expect(gate).toBeGreaterThan(-1);
+    expect(apply).toBeGreaterThan(gate);
+    // No other route to apply that skips the question.
+    expect((menu.match(/opts\.apply\(/g) || []).length).toBe(1);
   });
 
   it('the per-song editor counts embedded art and a picked file', () => {
@@ -603,5 +671,76 @@ describe('the native side', () => {
     expect(MANIFEST).toMatch(/<package android:name="com\.android\.chrome" \/>/);
     // Without a browser intent the fallback chooser cannot resolve either.
     expect(MANIFEST).toMatch(/android\.intent\.action\.VIEW/);
+  });
+});
+
+// The system confirm draws a white box with the platform's own font in the
+// middle of a dark app, which reads as a fault rather than a question. This is
+// the same card the editors use.
+describe('the app asks in its own voice', () => {
+  const dialog = () => extract('askConfirm');
+
+  it('exists and hands back an answer', () => {
+    const fn = dialog();
+    expect(fn).toMatch(/return new Promise/);
+    expect(fn).toMatch(/resolve\(answer\)/);
+  });
+
+  it('every way out of it counts as no', () => {
+    const fn = dialog();
+    // Cancel, the backdrop, Escape. Only the confirming button is yes.
+    expect(fn).toMatch(/\.ac-cancel'\)\.onclick = function\(\) \{ finish\(false\); \}/);
+    expect(fn).toMatch(/e\.target === overlay\) finish\(false\)/);
+    expect(fn).toMatch(/Escape'.*finish\(false\)/s);
+    expect(fn).toMatch(/\.ac-ok'\)\.onclick = function\(\) \{ finish\(true\); \}/);
+  });
+
+  it('answers once, however many ways it is dismissed', () => {
+    // Backdrop and Escape can both fire; the promise must not settle twice and
+    // the listener must come off.
+    const fn = dialog();
+    expect(fn).toMatch(/if \(done\) return;\s*done = true;/);
+    expect(fn).toMatch(/removeEventListener\('keydown', onKey\)/);
+  });
+
+  it('takes its words from the caller rather than saying OK and Cancel', () => {
+    const fn = dialog();
+    expect(fn).toMatch(/opts\.okLabel \|\| 'OK'/);
+    expect(fn).toMatch(/opts\.cancelLabel \|\| 'Cancel'/);
+    const menu = extract('openCoverArtMenu');
+    expect(menu).toMatch(/okLabel: 'Replace'/);
+    expect(menu).toMatch(/cancelLabel: 'Keep mine'/);
+  });
+
+  it('escapes what it is given', () => {
+    const fn = dialog();
+    expect(fn).toMatch(/escHtml\(opts\.title\)/);
+    expect(fn).toMatch(/escHtml\(opts\.message\)/);
+    expect(fn).toMatch(/escHtml\(opts\.okLabel/);
+    expect(fn).toMatch(/escHtml\(opts\.cancelLabel/);
+  });
+
+  it('does not leave itself on screen', () => {
+    expect(dialog()).toMatch(/removeChild\(overlay\)/);
+  });
+
+  it('is styled, and holds still for reduced motion', () => {
+    expect(CSS).toMatch(/\.ac-overlay \{/);
+    expect(CSS).toMatch(/\.ac-card \{/);
+    const rm = CSS.slice(CSS.lastIndexOf('prefers-reduced-motion'));
+    expect(rm).toMatch(/\.ac-card/);
+    expect(rm).toMatch(/animation: none/);
+  });
+});
+
+describe('the menu says what each row does', () => {
+  it('the gallery row shows a picture, not a camera', () => {
+    const menu = extract('openCoverArtMenu');
+    const row = menu.slice(menu.indexOf("label: 'Choose from phone'") - 200,
+      menu.indexOf("label: 'Choose from phone'"));
+    // U+1F5BC framed picture. A camera (U+1F4F7) says "take a photo", which is
+    // not what this does — it opens what is already there.
+    expect(row).toContain('&#128444;');
+    expect(row).not.toContain('&#128247;');
   });
 });

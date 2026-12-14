@@ -7,6 +7,27 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.22
+
+Picking a cover from the gallery now goes through the same rule a found one
+does, and the question it asks looks like the rest of the app.
+
+- **A cover picked from your gallery is squared the same way a found one is.**
+  Picking cropped to the short side whatever the picture was, so a cover you
+  downloaded yourself that was a little wider than it was tall came back with
+  the ends of its words missing — the same fault the archive side had, in the
+  one place you could see both side by side. Both go through one rule now:
+  within 15% of square it is stretched closed and nothing is lost, beyond that
+  it is cropped from the middle. One number drives both, and a test fails if
+  the two ever drift apart
+- **"Replace this cover?" is asked in the app's own card.** It was the plain
+  white system box, which looks like something has gone wrong rather than
+  something is being asked. It is the same dark card the editors use now, and
+  the buttons say what they do — **Keep mine** and **Replace** — instead of
+  Cancel and OK. Tapping outside it, or the back gesture, keeps what you have
+- **The gallery row shows a picture instead of a camera.** It opens what is
+  already on your phone; it does not take a photo
+
 ## v1.9.21
 
 No more questions about cover art. It is handled the way a picture from your
