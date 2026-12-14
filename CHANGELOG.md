@@ -7,6 +7,17 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.18
+
+Fixes the cover art menu not appearing where most people would look for it.
+
+- **The pencil offers the cover art choices in every editor now.** In v1.9.17
+  only the single-song tag editor had them. Editing a whole album, or a
+  selection of songs, still went straight to the photo picker as before — and
+  the album editor is the obvious place to want an album cover, so it looked
+  like the feature had not shipped at all. All three offer the same three
+  choices, and a cover found there is applied exactly the way a picked file is
+
 ## v1.9.17
 
 One "Allow" for a whole album instead of one per song, two new ways to get a

@@ -6810,6 +6810,63 @@ function lookupCoverArt(song) {
 }
 
 /**
+ * The "where should this cover come from" menu, shared by all three editors.
+ *
+ * There are three places art can be changed — the per-song tag editor, the
+ * album editor and the editor for a selection of songs — and the first version
+ * of this only reached the first of them. The album editor is the one place a
+ * cover most obviously belongs, since a cover is a property of a record rather
+ * than of one track, so missing it made the feature look absent.
+ *
+ * Each editor keeps art differently: the tag editor holds it in a closure, the
+ * other two in _pendingArtBase64 with their own preview element. So the menu
+ * takes what to do rather than doing it, and the three callers stay as they
+ * are in every other respect.
+ */
+function openCoverArtMenu(song, opts) {
+  var isNat = typeof NativeBridge !== 'undefined' && NativeBridge.isNative();
+  var items = [];
+
+  if (isNat && NativeBridge.fetchImage) {
+    items.push({
+      icon: '&#10022;', label: 'Find cover art',
+      action: function() {
+        showToast('Looking for the cover…', 2000);
+        lookupCoverArt(song).then(function(found) {
+          if (!found) {
+            // Plenty of records are not in the database at all, so this is an
+            // ordinary outcome rather than a failure. Offer the search.
+            if (confirm('No cover found for this one.\n\n'
+                      + 'Search the web for it instead?')) {
+              searchCoverArtOnWeb(song);
+            }
+            return;
+          }
+          if (opts.hasArt && opts.hasArt()
+              && !confirm('There is already a cover here.\n\n'
+                        + 'Replace it with the one just found?')) return;
+          opts.apply(found.data);
+          showToast('Cover found — Save to keep it', 3000);
+        });
+      }
+    });
+  }
+
+  items.push({
+    icon: '&#128269;', label: 'Search the web for it',
+    action: function() { searchCoverArtOnWeb(song); }
+  });
+  items.push({
+    icon: '&#128247;', label: 'Choose from phone',
+    action: function() { opts.choosePhoto(); }
+  });
+
+  openBottomSheet('<div class="bs-info"><div class="bs-name">Cover art</div>'
+    + '<div class="bs-meta">' + escHtml(opts.subtitle || song.album || song.title || '')
+    + '</div></div>', items);
+}
+
+/**
  * Open a picture search for this record in Chrome.
  *
  * What this replaces is typing the album name into Google by hand, so it is
@@ -7611,43 +7668,12 @@ function openSongEditModal(songId, songKey) {
   // offers the other two ways of getting a cover now, with that same picker
   // kept as the last entry — the one that always works.
   document.getElementById('teArtPencil').onclick = function() {
-    var isNat = typeof NativeBridge !== 'undefined' && NativeBridge.isNative();
-    var items = [];
-
-    if (isNat && NativeBridge.fetchImage) {
-      items.push({
-        icon: '&#10022;', label: 'Find cover art',
-        action: function() {
-          showToast('Looking for the cover…', 2000);
-          lookupCoverArt(song).then(function(found) {
-            if (!found) {
-              // Not a failure worth an error: plenty of records are not in the
-              // database at all. Offer the search rather than stopping here.
-              if (confirm('No cover found for this one.\n\n'
-                        + 'Search the web for it instead?')) {
-                searchCoverArtOnWeb(song);
-              }
-              return;
-            }
-            if (!confirmReplaceArt()) return;
-            showPendingArt(found.data);
-            showToast('Cover found — Save to keep it', 3000);
-          });
-        }
-      });
-    }
-
-    items.push({
-      icon: '&#128269;', label: 'Search the web for it',
-      action: function() { searchCoverArtOnWeb(song); }
+    openCoverArtMenu(song, {
+      subtitle: song.title || song.fn || '',
+      hasArt: hasArtAlready,
+      apply: showPendingArt,
+      choosePhoto: function() { document.getElementById('teArtFile').click(); }
     });
-    items.push({
-      icon: '&#128247;', label: 'Choose from phone',
-      action: function() { document.getElementById('teArtFile').click(); }
-    });
-
-    openBottomSheet('<div class="bs-info"><div class="bs-name">Cover art</div>'
-      + '<div class="bs-meta">' + escHtml(song.title || song.fn || '') + '</div></div>', items);
   };
 
   // Art file picker
@@ -7825,6 +7851,25 @@ function _pickArt(previewEl) {
   document.getElementById('albumArtPickerInput').click();
 }
 
+/**
+ * Put a cover into the album and bulk editors, the same way picking a file
+ * does — the pending art plus the preview tile — so a cover that was found
+ * and a cover that was chosen are saved by identical code from here on.
+ *
+ * No resizing: these arrive already square and already sized by the plugin,
+ * where picked files come off a camera roll at whatever shape they happen to
+ * be and need the canvas pass above.
+ */
+function _applyPickedArt(dataUrl, previewEl) {
+  if (!dataUrl) return;
+  _pendingArtBase64 = dataUrl;
+  var el = previewEl || document.getElementById('editArtPreview')
+                     || document.getElementById('bEditArtPreview');
+  if (el) {
+    el.innerHTML = '<img src="' + dataUrl + '" style="width:100%;height:100%;object-fit:cover;">';
+  }
+}
+
 function openEditModal(albumName, artistName) {
   _pendingArtBase64 = '';
   var albumSongs = getAlbumSongs(albumName, artistName);
@@ -7899,7 +7944,15 @@ function openEditModal(albumName, artistName) {
   }
 
   document.getElementById('editArtPenBtn').onclick = function() {
-    _pickArt(document.getElementById('editArtPreview'));
+    // A cover belongs to the record, so this is the likeliest place to want
+    // one looked up — and the place the first version of this missed.
+    openCoverArtMenu(first, {
+      subtitle: albumName || first.album || '',
+      hasArt: function() { return !!(_pendingArtBase64 || first.albumArtUri
+                                     || (first.art && first.art.indexOf('data:') === 0)); },
+      apply: function(dataUrl) { _applyPickedArt(dataUrl, document.getElementById('editArtPreview')); },
+      choosePhoto: function() { _pickArt(document.getElementById('editArtPreview')); }
+    });
   };
 
   var editAiBtn = document.getElementById('editAiBtn');
@@ -8069,7 +8122,13 @@ function openBulkEditModal(songArr) {
   overlay.onclick = closeModal;
 
   document.getElementById('bEditArtPenBtn').onclick = function() {
-    _pickArt(document.getElementById('bEditArtPreview'));
+    var lead = songArr[0] || {};
+    openCoverArtMenu(lead, {
+      subtitle: songArr.length + ' songs',
+      hasArt: function() { return !!_pendingArtBase64; },
+      apply: function(dataUrl) { _applyPickedArt(dataUrl, document.getElementById('bEditArtPreview')); },
+      choosePhoto: function() { _pickArt(document.getElementById('bEditArtPreview')); }
+    });
   };
 
   document.getElementById('bEditSave').onclick = function() {
