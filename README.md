@@ -1,3 +1,5 @@
+<img src="icon-512.png" width="110" alt="My Music app icon — a neon music note with a city skyline and the Brooklyn Bridge inside it">
+
 # My Music — Smart Music Player
 
 <img src="docs/qr-download.png" width="220" alt="QR code to download My Music for Android">
