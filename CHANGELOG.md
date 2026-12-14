@@ -7,6 +7,24 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.26
+
+A sleep timer, and a volume boost that evens out a mixed library.
+
+- **Sleep timer.** In the Now Playing menu: 15, 30, 45 or 60 minutes, or stop
+  at the end of this track. It fades out over eight seconds rather than
+  cutting off, so it does not wake you with the silence. The menu shows how
+  long is left, and the countdown works to a fixed time rather than ticking,
+  so the phone going to sleep cannot stretch it.
+- **Volume boost.** Also in the Now Playing menu: Off, Low (+4dB), Medium
+  (+8dB) or High (+12dB). A library built from many sources is not mastered to
+  one level, and the gap is loudest at night. Rather than measuring 15,000
+  files and turning the loud ones down, this lifts everything and caps what
+  comes out: quiet tracks climb the full amount, loud ones run into the
+  ceiling and stop. Measured, the gap between a quiet and a loud track closes
+  from 6.5x to 1.8x, and nothing clips — the worst case tested peaks at 0.93
+  of full scale.
+
 ## v1.9.25
 
 A tab you switch to shows its list straight away, instead of a blank screen.

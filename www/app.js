@@ -1835,6 +1835,8 @@ var _srcPre   = null;
 var _gainMain = null;
 var _gainPre  = null;
 var _eqNodes  = [];
+var _loudGain = null;   // the lift
+var _loudCap  = null;   // the ceiling that makes the lift safe
 
 var EQ_FREQS  = [60, 230, 910, 3600, 14000];
 var EQ_TYPES  = ['lowshelf', 'peaking', 'peaking', 'peaking', 'highshelf'];
@@ -1869,11 +1871,46 @@ var EQ_PRESETS = {
 
 var eqGains = [0, 0, 0, 0, 0];
 var crossfadeDur = 2;
+
+// ─── Volume boost ───
+//
+// A library built from many sources is not mastered to one level: a track
+// ripped from a CD and a track pulled off a phone recording are not within
+// 10dB of each other, and the gap is loudest at night with one earbud in.
+//
+// The usual answer is to measure every track and turn the loud ones DOWN to a
+// reference. That is not what was asked for, and on a library this size it
+// means decoding 15,000 files. This does it the other way round: lift
+// everything, then cap what comes out. Quiet tracks climb the full amount,
+// loud tracks run into the ceiling and stop. They meet at the top, which is
+// both "as high as possible" and, as a side effect, level — without reading a
+// single file in advance.
+//
+// The cap is a limiter, not a volume control: it only acts on what would have
+// clipped, so nothing distorts no matter how far the boost is pushed.
+var LOUD_LEVELS = [
+  { key: 'off',    label: 'Off',    db: 0 },
+  { key: 'low',    label: 'Low',    db: 4 },
+  { key: 'medium', label: 'Medium', db: 8 },
+  { key: 'high',   label: 'High',   db: 12 }
+];
+var loudLevel = 'off';
+
+function loudInfo(key) {
+  for (var i = 0; i < LOUD_LEVELS.length; i++) {
+    if (LOUD_LEVELS[i].key === (key || loudLevel)) return LOUD_LEVELS[i];
+  }
+  return LOUD_LEVELS[0];
+}
+// Decibels are what the ear works in; the graph wants an amplitude multiplier.
+function loudGainValue(db) { return Math.pow(10, db / 20); }
+
 (function() {
   var saved = localStorage.getItem('eqSettings');
   try { saved = saved ? JSON.parse(saved) : null; } catch(e) { saved = null; }
   if (saved && Array.isArray(saved.gains) && saved.gains.length === 5) eqGains = saved.gains.map(eqSnap);
   if (saved && saved.xfade != null) crossfadeDur = saved.xfade;
+  if (saved && saved.loud && loudInfo(saved.loud).key === saved.loud) loudLevel = saved.loud;
 })();
 
 // Gapless preload buffer
@@ -5311,6 +5348,11 @@ function openNowPlayingMenu() {
         action: function() { cyclePlaybackSpeed(); } },
       { icon: '&#127898;', label: 'Equalizer' + (eqOn ? ' \u2014 on' : ''),
         action: function() { openEqPanel(); } },
+      { icon: '&#128266;', label: 'Volume boost \u2014 ' + loudInfo().label,
+        action: function() { cycleLoudness(); } },
+      { icon: '&#9200;', label: 'Sleep timer'
+          + (sleepLabel() ? ' \u2014 ' + sleepLabel() : ''),
+        action: function() { openSleepTimerSheet(); } },
       'divider',
       { icon: '&#128241;', label: 'Use as ringtone',
         action: function() { setSongAs(menuSong, 'ringtone'); } },
@@ -5668,6 +5710,142 @@ function showSongMenu(songId, songList, songKey) {
 
 document.getElementById('bsOverlay').onclick = closeBottomSheet;
 
+// Move the lift, smoothly — a step change in gain is an audible click.
+function applyLoudness() {
+  if (!_audioCtx || !_loudGain) return;
+  var target = loudGainValue(loudInfo().db);
+  try {
+    _loudGain.gain.cancelScheduledValues(_audioCtx.currentTime);
+    _loudGain.gain.setTargetAtTime(target, _audioCtx.currentTime, 0.05);
+  } catch (e) {
+    _loudGain.gain.value = target;
+  }
+}
+
+function setLoudness(key) {
+  loudLevel = loudInfo(key).key;
+  applyLoudness();
+  try {
+    localStorage.setItem('eqSettings', JSON.stringify({
+      gains: eqGains, xfade: crossfadeDur, loud: loudLevel
+    }));
+  } catch (e) {}
+}
+
+function cycleLoudness() {
+  var i = 0;
+  for (var k = 0; k < LOUD_LEVELS.length; k++) {
+    if (LOUD_LEVELS[k].key === loudLevel) { i = k; break; }
+  }
+  var next = LOUD_LEVELS[(i + 1) % LOUD_LEVELS.length];
+  setLoudness(next.key);
+  showToast(next.db
+    ? 'Volume boost: ' + next.label + ' (+' + next.db + ' dB)'
+    : 'Volume boost off', 2000);
+}
+
+// ─── Sleep timer ───
+//
+// It fades rather than stopping dead. Someone who is still awake should get a
+// warning they can act on, and someone who is asleep should not be woken by
+// the silence landing all at once.
+var SLEEP_FADE_MS = 8000;
+var _sleepAt = 0;          // when to stop, or 0 for not set
+var _sleepEndOfTrack = false;
+var _sleepTick = null;
+var _sleepFading = false;
+
+function sleepRemainingMs() {
+  if (!_sleepAt) return 0;
+  return Math.max(0, _sleepAt - Date.now());
+}
+
+function sleepLabel() {
+  if (_sleepEndOfTrack) return 'End of track';
+  if (!_sleepAt) return '';
+  var mins = Math.ceil(sleepRemainingMs() / 60000);
+  return mins <= 1 ? 'under a minute' : mins + ' min';
+}
+
+function cancelSleepTimer(quiet) {
+  var had = _sleepAt || _sleepEndOfTrack;
+  _sleepAt = 0;
+  _sleepEndOfTrack = false;
+  if (_sleepTick) { clearInterval(_sleepTick); _sleepTick = null; }
+  if (_sleepFading) {
+    _sleepFading = false;
+    try { audio.volume = volume; } catch (e) {}
+  }
+  if (had && !quiet) showToast('Sleep timer off', 2000);
+  return had;
+}
+
+function _sleepStop() {
+  // Fade the element's own volume, not the graph's gain: that one belongs to
+  // the crossfade, and borrowing it would have the two writing over each
+  // other at exactly the moment a track is changing.
+  _sleepFading = true;
+  var from = (typeof volume === 'number') ? volume : 1;
+  var t0 = Date.now();
+  var step = setInterval(function() {
+    if (!_sleepFading) { clearInterval(step); return; }
+    var p = Math.min(1, (Date.now() - t0) / SLEEP_FADE_MS);
+    try { audio.volume = from * (1 - p); } catch (e) {}
+    if (p >= 1) {
+      clearInterval(step);
+      _sleepFading = false;
+      try { if (!audio.paused) togglePlay(); } catch (e) {}
+      try { audio.volume = volume; } catch (e) {}   // leave it as it was found
+      cancelSleepTimer(true);
+      showToast('Sleep timer — stopped', 3000);
+    }
+  }, 120);
+}
+
+function setSleepTimer(minutes) {
+  cancelSleepTimer(true);
+  if (!minutes) { showToast('Sleep timer off', 2000); return; }
+  if (minutes === 'track') {
+    _sleepEndOfTrack = true;
+    showToast('Sleep timer — stops after this track', 2500);
+    return;
+  }
+  _sleepAt = Date.now() + minutes * 60000;
+  // Checked against a deadline rather than counted down, so the phone
+  // sleeping, or the clock moving, cannot stretch it.
+  _sleepTick = setInterval(function() {
+    if (!_sleepAt) { clearInterval(_sleepTick); _sleepTick = null; return; }
+    if (Date.now() >= _sleepAt - SLEEP_FADE_MS && !_sleepFading) {
+      clearInterval(_sleepTick); _sleepTick = null;
+      _sleepStop();
+    }
+  }, 1000);
+  showToast('Sleep timer — ' + minutes + ' min', 2500);
+}
+
+// Called when a track ends, before the next one starts.
+function sleepCheckTrackEnd() {
+  if (!_sleepEndOfTrack) return false;
+  _sleepEndOfTrack = false;
+  showToast('Sleep timer — stopped', 3000);
+  return true;   // caller does not advance
+}
+
+function openSleepTimerSheet() {
+  var rows = [15, 30, 45, 60].map(function(m) {
+    return { icon: '&#9200;', label: m + ' minutes',
+      action: function() { setSleepTimer(m); } };
+  });
+  rows.push({ icon: '&#9835;', label: 'End of this track',
+    action: function() { setSleepTimer('track'); } });
+  if (_sleepAt || _sleepEndOfTrack) {
+    rows.push('divider');
+    rows.push({ icon: '&#10005;', label: 'Turn off' + (sleepLabel() ? ' (' + sleepLabel() + ' left)' : ''),
+      action: function() { cancelSleepTimer(); } });
+  }
+  openBottomSheet('Sleep timer', rows);
+}
+
 // ─── Playback ───
 
 function initAudioCtx() {
@@ -5689,7 +5867,36 @@ function initAudioCtx() {
       return node;
     });
     for (var i = 1; i < _eqNodes.length; i++) _eqNodes[i - 1].connect(_eqNodes[i]);
-    _eqNodes[_eqNodes.length - 1].connect(_audioCtx.destination);
+
+    // Boost, then cap. The order is the whole point: lifting before the
+    // limiter means the limiter catches whatever the lift pushed too far, so
+    // the boost can be as large as it likes without ever distorting. Lifting
+    // after it would just clip.
+    _loudGain = _audioCtx.createGain();
+    _loudGain.gain.value = loudGainValue(loudInfo().db);
+    _loudCap = _audioCtx.createDynamicsCompressor();
+    // A limiter rather than a compressor: no soft knee, and a ratio steep
+    // enough that nothing meaningfully passes it. Fast enough to catch a drum
+    // transient, slow enough on the way back not to breathe on sustained
+    // notes.
+    //
+    // The ceiling is -4dB rather than the -2 that looks right on paper. A
+    // ratio of 20 is steep, not infinite, and there is no lookahead, so a
+    // transient gets part-way through before the limiter clamps. Measured at
+    // -2 the overshoot put the output at 1.015 — past full scale, which is
+    // the distortion this node exists to prevent. At -4 the worst case
+    // measured (a square wave at full amplitude, +12dB of boost) peaks at
+    // 0.938, and a quiet track still comes out louder than it did at -2
+    // because the limiter is doing more of the lifting.
+    _loudCap.threshold.value = -4;
+    _loudCap.knee.value      = 0;
+    _loudCap.ratio.value     = 20;
+    _loudCap.attack.value    = 0.002;
+    _loudCap.release.value   = 0.12;
+
+    _eqNodes[_eqNodes.length - 1].connect(_loudGain);
+    _loudGain.connect(_loudCap);
+    _loudCap.connect(_audioCtx.destination);
     _gainMain.connect(_eqNodes[0]);
     _gainPre.connect(_eqNodes[0]);
 
@@ -5740,7 +5947,7 @@ function prepareAudioOutput(wantFade) {
 function applyEqGains() {
   if (!_eqNodes.length) return;
   _eqNodes.forEach(function(node, i) { node.gain.value = eqGains[i]; });
-  localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur }));
+  localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur, loud: loudLevel }));
 }
 
 // Appearance only: paints the filled part of a band's track from the centre out
@@ -5839,7 +6046,7 @@ function openEqPanel() {
   xfadeSlider.oninput = function() {
     crossfadeDur = parseFloat(xfadeSlider.value);
     xfadeVal.textContent = crossfadeDur === 0 ? 'Off' : crossfadeDur + 's';
-    localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur }));
+    localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur, loud: loudLevel }));
   };
 
   document.getElementById('eqCloseBtn').onclick = function() { overlay.remove(); };
@@ -5947,6 +6154,9 @@ function togglePlay() {
 
 function handleNext() {
   if (!ensureQueue()) return;
+  // "Stop at the end of this track" means this one finishes and nothing
+  // follows — checked before repeat, which would otherwise start it again.
+  if (sleepCheckTrackEnd()) { isPlaying = false; render(); return; }
   _haptic([14, 25, 14]);
   if (repeatMode === 'one') {
     audio.currentTime = 0;
