@@ -5325,6 +5325,7 @@ function closeBottomSheet() {
  * reach for mid-song. Every one still does exactly what its button did.
  */
 function openNowPlayingMenu() {
+  refreshRingtoneStatus();
   if (!currentSong) return;
   // Hold the song the menu was opened on. The track can change while the sheet
   // is up, and setting the ringtone to whatever happened to start next would be
@@ -5359,11 +5360,14 @@ function openNowPlayingMenu() {
           + (sleepLabel() ? ' \u2014 ' + sleepLabel() : ''),
         action: function() { openSleepTimerSheet(); } },
       'divider',
-      { icon: '&#128241;', label: 'Use as ringtone',
+      { icon: songIsRingtone(menuSong, 'ringtone') ? '&#10003;' : '&#128241;',
+        label: 'Use as ringtone' + (songIsRingtone(menuSong, 'ringtone') ? ' \u2014 in use' : ''),
         action: function() { openRingtoneTrimmer(menuSong, 'ringtone'); } },
-      { icon: '&#128276;', label: 'Use as notification sound',
+      { icon: songIsRingtone(menuSong, 'notification') ? '&#10003;' : '&#128276;',
+        label: 'Use as notification sound' + (songIsRingtone(menuSong, 'notification') ? ' \u2014 in use' : ''),
         action: function() { openRingtoneTrimmer(menuSong, 'notification'); } },
-      { icon: '&#9200;', label: 'Use as alarm',
+      { icon: songIsRingtone(menuSong, 'alarm') ? '&#10003;' : '&#9200;',
+        label: 'Use as alarm' + (songIsRingtone(menuSong, 'alarm') ? ' \u2014 in use' : ''),
         action: function() { openRingtoneTrimmer(menuSong, 'alarm'); } }
     ]
   );
@@ -5386,6 +5390,29 @@ var RINGTONE_KINDS = {
 
 // A ringtone somebody asked for that is waiting on Android's permission switch.
 var _pendingRingtone = null;
+
+// Which song each of the three sounds is using, as content URIs. Read from
+// Android rather than remembered here, because the setting can be changed in
+// Android's own settings and a note kept in the app would go stale and then
+// lie about it. Refreshed when the menu opens; the menu is drawn from
+// whatever the last answer was, so the first open after a change may be a
+// moment behind rather than blocking on a native call.
+var _ringtoneStatus = { ringtone: '', notification: '', alarm: '' };
+
+function refreshRingtoneStatus() {
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative() ||
+      !NativeBridge.getRingtoneStatus) return;
+  NativeBridge.getRingtoneStatus().then(function(st) {
+    if (st) _ringtoneStatus = st;
+  }).catch(function() {});
+}
+
+// True when this song is what that sound currently plays — whether it was
+// set whole or trimmed, since the clip carries the song it came from.
+function songIsRingtone(song, kind) {
+  if (!song || !song.contentUri) return false;
+  return _ringtoneStatus[kind] === song.contentUri;
+}
 
 // ─── "Hey Google, play … from My Music" ───
 //
@@ -5888,7 +5915,8 @@ function openRingtoneTrimmer(song, kind) {
       return;
     }
     var name = (song.title || 'Clip').replace(/[^\w \-]+/g, '').slice(0, 40) || 'Clip';
-    NativeBridge.saveRingtoneClip(rtToBase64(wav), name, kind).then(function(res) {
+    NativeBridge.saveRingtoneClip(rtToBase64(wav), name, kind,
+                                  song.contentUri || '').then(function(res) {
       if (res && res.needsPermission) {
         close();
         showToast('Android needs permission first — use "Use as ' + what + '" once to grant it', 6000);
@@ -5982,51 +6010,85 @@ function setSongAs(song, kind) {
 // that. Where there is nothing remembered, Android's own picker is the honest
 // answer — it has the phone's ringtones, its default, and Silent.
 function resetRingtoneKind(kind) {
+  if (!_ringtoneGuard(kind) || !NativeBridge.resetRingtone) return;
   var what = RINGTONE_KINDS[kind] || kind;
-  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative() || !NativeBridge.resetRingtone) {
-    showToast('Only available in the Android app', 3000);
-    return;
-  }
   NativeBridge.resetRingtone(kind).then(function(res) {
-    if (res && res.needsPermission) {
-      showToast('Turn on "Allow modifying system settings" for My Music first', 5000);
-      return;
-    }
+    if (res && res.needsPermission) { _ringtonePermissionToast(); return; }
     if (res && res.restored) {
       showToast(res.silent
-        ? '✓ Your ' + what + ' is silent again, as it was'
-        : '✓ Your ' + what + ' is back to what it was before', 4000);
+        ? '\u2713 Your ' + what + ' is silent again, as it was'
+        : '\u2713 Your ' + what + ' is back to what it was before', 4000);
       return;
     }
     // Nothing remembered — either My Music never changed this one, or it has
     // already been put back once. Hand over to Android rather than pretending.
-    if (!NativeBridge.pickRingtone) {
-      showToast('Nothing to put back — set one in Android settings', 4000);
-      return;
-    }
-    NativeBridge.pickRingtone(kind).then(function(r) {
-      if (r && r.needsPermission) {
-        showToast('Turn on "Allow modifying system settings" for My Music first', 5000);
-      } else if (r && r.picked) {
-        showToast(r.silent ? '✓ Your ' + what + ' is now silent' : '✓ Your ' + what + ' is set', 3000);
-      }
-    }).catch(function(err) {
-      showToast('Could not open the picker: ' + (err && err.message ? err.message : String(err)), 4000);
-    });
+    showToast('Nothing of ours to undo \u2014 pick one instead', 2500);
+    pickRingtoneKind(kind);
   }).catch(function(err) {
     showToast('Could not change the ' + what + ': ' + (err && err.message ? err.message : String(err)), 5000);
   });
 }
 
-function openRingtoneResetSheet() {
-  openBottomSheet('Ringtone & alerts', [
-    { icon: '&#128241;', label: 'Reset ringtone',
-      action: function() { resetRingtoneKind('ringtone'); } },
-    { icon: '&#128276;', label: 'Reset notification sound',
-      action: function() { resetRingtoneKind('notification'); } },
-    { icon: '&#9200;', label: 'Reset alarm sound',
-      action: function() { resetRingtoneKind('alarm'); } }
+function openRingtoneKindSheet(kind) {
+  var what = RINGTONE_KINDS[kind] || kind;
+  openBottomSheet(what.charAt(0).toUpperCase() + what.slice(1), [
+    { icon: '&#8634;', label: 'Put back what I had before',
+      action: function() { resetRingtoneKind(kind); } },
+    { icon: '&#128241;', label: 'Choose one on this phone',
+      action: function() { pickRingtoneKind(kind); } },
+    { icon: '&#128263;', label: 'Silent \u2014 no ' + what,
+      action: function() { silenceRingtoneKind(kind); } }
   ]);
+}
+
+function openRingtoneResetSheet() {
+  var rows = [
+    { icon: '&#128241;', label: 'Ringtone', action: function() { openRingtoneKindSheet('ringtone'); } },
+    { icon: '&#128276;', label: 'Notification sound', action: function() { openRingtoneKindSheet('notification'); } },
+    { icon: '&#9200;', label: 'Alarm sound', action: function() { openRingtoneKindSheet('alarm'); } }
+  ];
+  openBottomSheet('Ringtone & alerts', rows);
+}
+
+// Shared by all three: nothing here is worth saying twice.
+function _ringtoneGuard(kind) {
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative()) {
+    showToast('Only available in the Android app', 3000);
+    return false;
+  }
+  return true;
+}
+
+function _ringtonePermissionToast() {
+  showToast('Turn on "Allow modifying system settings" for My Music first', 5000);
+}
+
+function pickRingtoneKind(kind) {
+  if (!_ringtoneGuard(kind) || !NativeBridge.pickRingtone) return;
+  var what = RINGTONE_KINDS[kind] || kind;
+  NativeBridge.pickRingtone(kind).then(function(r) {
+    if (r && r.needsPermission) { _ringtonePermissionToast(); return; }
+    if (r && r.picked) {
+      showToast(r.silent ? '\u2713 Your ' + what + ' is now silent'
+                         : '\u2713 Your ' + what + ' is set', 3000);
+    }
+  }).catch(function(err) {
+    showToast('Could not open the picker: ' + (err && err.message ? err.message : String(err)), 4000);
+  });
+}
+
+function silenceRingtoneKind(kind) {
+  if (!_ringtoneGuard(kind) || !NativeBridge.setRingtoneSilent) {
+    showToast('Update the app to use this', 3000);
+    return;
+  }
+  var what = RINGTONE_KINDS[kind] || kind;
+  NativeBridge.setRingtoneSilent(kind).then(function(r) {
+    if (r && r.needsPermission) { _ringtonePermissionToast(); return; }
+    showToast('\u2713 No ' + what + ' \u2014 silent', 3500);
+  }).catch(function(err) {
+    showToast('Could not silence the ' + what + ': ' + (err && err.message ? err.message : String(err)), 4000);
+  });
 }
 
 // Called when the app comes back to the front. One attempt only — if the switch
@@ -11352,6 +11414,7 @@ if (typeof window.Capacitor !== 'undefined') {
     resumeAfterInterruption();
     retryPendingRingtone();
     checkPendingVoiceSearch();
+    refreshRingtoneStatus();
   });
 }
 

@@ -109,6 +109,7 @@ public class MediaStorePlugin extends Plugin {
     private static final String ACTION_NEXT       = "io.github.dathaze20.mymusic.ACTION_NEXT";
     private static final String ACTION_CLOSE      = "io.github.dathaze20.mymusic.ACTION_CLOSE";
     private static final String ACTION_SEEK       = "io.github.dathaze20.mymusic.ACTION_SEEK";
+    private static final String ACTION_VOICE_SEARCH = "io.github.dathaze20.mymusic.ACTION_VOICE_SEARCH";
     private static final String ACTION_RESUME     = "io.github.dathaze20.mymusic.ACTION_RESUME";
     private static final String ACTION_NOISY_PAUSE = "io.github.dathaze20.mymusic.ACTION_NOISY_PAUSE";
 
@@ -1363,6 +1364,7 @@ public class MediaStorePlugin extends Plugin {
                 // A null URI here is the Silent row, not a failure.
                 rememberRingtone(getContext(), type);
                 RingtoneManager.setActualDefaultRingtoneUri(getContext(), type, picked);
+                forgetRingtoneSet(getContext(), type);
                 r.put("picked", true);
                 r.put("silent", picked == null);
                 call.resolve(r);
@@ -1709,6 +1711,19 @@ public class MediaStorePlugin extends Plugin {
                 } else if (ACTION_SEEK.equals(action)) {
                     ev = "seekTo";
                     seekMs = intent.getLongExtra(PlaybackService.EXTRA_SEEK_MS, 0L);
+                } else if (ACTION_VOICE_SEARCH.equals(action)) {
+                    // A spoken request that reached the playing session. The
+                    // words are already parked; this only says to go and get
+                    // them, through the same door a cold start uses.
+                    if (getBridge() == null || getBridge().getWebView() == null) return;
+                    getBridge().getActivity().runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (getBridge() == null || getBridge().getWebView() == null) return;
+                            getBridge().getWebView().evaluateJavascript(
+                                "document.dispatchEvent(new Event('mymusicVoiceSearch'));", null);
+                        }
+                    });
+                    return;
                 } else if (ACTION_RESUME.equals(action)) { ev = "resume"; seekMs = -1; }
                 else if (ACTION_NOISY_PAUSE.equals(action)) { ev = "noisyPause"; seekMs = -1; }
                 else return;
@@ -1732,6 +1747,7 @@ public class MediaStorePlugin extends Plugin {
         filter.addAction(ACTION_NEXT);
         filter.addAction(ACTION_CLOSE);
         filter.addAction(ACTION_SEEK);
+        filter.addAction(ACTION_VOICE_SEARCH);
         filter.addAction(ACTION_RESUME);
         filter.addAction(ACTION_NOISY_PAUSE);
         // Use Application context — receiver must outlive Activity (service stays alive)
@@ -2104,6 +2120,7 @@ public class MediaStorePlugin extends Plugin {
 
             rememberRingtone(ctx, type);
             RingtoneManager.setActualDefaultRingtoneUri(ctx, type, item);
+            noteRingtoneSet(ctx, type, item, call.getString("sourceUri", ""));
 
             JSObject res = new JSObject();
             res.put("success", true);
@@ -2147,6 +2164,33 @@ public class MediaStorePlugin extends Plugin {
         return "prev_ringtone_" + type;
     }
 
+    private static String setUriKey(int type)    { return "set_ringtone_" + type; }
+    private static String setSourceKey(int type) { return "set_ringtone_src_" + type; }
+
+    /**
+     * Note what we set and which song it came from, so the menu can show a
+     * song as being in use.
+     *
+     * The clip the trimmer writes is its own file, so the ringtone's URI is
+     * never the song's and comparing them would always say no. The source is
+     * carried separately for that reason.
+     */
+    private void noteRingtoneSet(Context ctx, int type, Uri set, String sourceUri) {
+        try {
+            SharedPreferences.Editor e = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
+            e.putString(setUriKey(type), set == null ? "" : set.toString());
+            e.putString(setSourceKey(type), sourceUri == null ? "" : sourceUri);
+            e.apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void forgetRingtoneSet(Context ctx, int type) {
+        try {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+               .remove(setUriKey(type)).remove(setSourceKey(type)).apply();
+        } catch (Exception ignored) {}
+    }
+
     private void rememberRingtone(Context ctx, int type) {
         try {
             SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -2165,6 +2209,67 @@ public class MediaStorePlugin extends Plugin {
         if ("notification".equals(k)) return RingtoneManager.TYPE_NOTIFICATION;
         if ("alarm".equals(k))        return RingtoneManager.TYPE_ALARM;
         return RingtoneManager.TYPE_RINGTONE;
+    }
+
+    /**
+     * Which song, if any, is each of the three sounds right now.
+     *
+     * Only answers for sounds this app set and that are still in place: the
+     * URI we set is checked against what Android currently reports, so a
+     * ringtone changed in Android's own settings afterwards stops being
+     * claimed rather than being reported for ever from a stale note.
+     */
+    @PluginMethod
+    public void getRingtoneStatus(PluginCall call) {
+        Context ctx = getContext();
+        JSObject res = new JSObject();
+        int[] types = { RingtoneManager.TYPE_RINGTONE,
+                        RingtoneManager.TYPE_NOTIFICATION,
+                        RingtoneManager.TYPE_ALARM };
+        String[] names = { "ringtone", "notification", "alarm" };
+        for (int i = 0; i < types.length; i++) {
+            String src = "";
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String weSet = prefs.getString(setUriKey(types[i]), null);
+                if (weSet != null) {
+                    Uri now = RingtoneManager.getActualDefaultRingtoneUri(ctx, types[i]);
+                    String nowStr = now == null ? "" : now.toString();
+                    if (weSet.equals(nowStr)) {
+                        src = prefs.getString(setSourceKey(types[i]), "");
+                    } else {
+                        forgetRingtoneSet(ctx, types[i]);
+                    }
+                }
+            } catch (Exception ignored) {}
+            res.put(names[i], src);
+        }
+        call.resolve(res);
+    }
+
+    /** Silence one of the three outright. */
+    @PluginMethod
+    public void setRingtoneSilent(PluginCall call) {
+        int type = ringtoneType(call.getString("type", "ringtone"));
+        Context ctx = getContext();
+
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.System.canWrite(ctx)) {
+            JSObject res = new JSObject();
+            res.put("success", false);
+            res.put("needsPermission", true);
+            call.resolve(res);
+            return;
+        }
+        try {
+            rememberRingtone(ctx, type);
+            RingtoneManager.setActualDefaultRingtoneUri(ctx, type, null);
+            forgetRingtoneSet(ctx, type);
+            JSObject res = new JSObject();
+            res.put("success", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("setRingtoneSilent: " + e.getMessage());
+        }
     }
 
     /**
@@ -2197,6 +2302,7 @@ public class MediaStorePlugin extends Plugin {
             String prev = prefs.getString(key, "");
             RingtoneManager.setActualDefaultRingtoneUri(
                 ctx, type, (prev == null || prev.isEmpty()) ? null : Uri.parse(prev));
+            forgetRingtoneSet(ctx, type);
             // Forget it now, so the next thing they set becomes the new
             // "before" rather than this one being handed back for ever.
             prefs.edit().remove(key).apply();
@@ -2282,6 +2388,7 @@ public class MediaStorePlugin extends Plugin {
             // cost, and it is much the cheaper of the two.
             rememberRingtone(ctx, type);
             RingtoneManager.setActualDefaultRingtoneUri(ctx, type, uri);
+            noteRingtoneSet(ctx, type, uri, uriStr);
 
             JSObject res = new JSObject();
             res.put("success", true);

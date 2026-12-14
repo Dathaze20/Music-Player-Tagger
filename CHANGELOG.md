@@ -7,6 +7,25 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.29
+
+- **A song now shows when it is in use.** The Now Playing menu ticks "Use as
+  ringtone" when that song is your ringtone, and the same for the
+  notification sound and the alarm. It asks Android each time rather than
+  trusting a note of its own, so changing the ringtone elsewhere stops the
+  tick rather than leaving it claiming something that is no longer true.
+- **"Silent — no ringtone" is now a choice.** Tapping a sound in Ringtone &
+  Alerts gives all three ways out: put back what you had, choose one on this
+  phone, or no sound at all. Silence was previously only reachable by finding
+  the Silent row inside Android's own picker.
+- **The voice feature was published wrong, and is fixed.** Before an app is
+  given a spoken "play X", the asking app looks at what the receiving app
+  says it can do. My Music said nothing — the handler was there but it was
+  never advertised — so the request went elsewhere. It is now declared up
+  front, both by the voice service and by the player itself, which is the
+  one that answers while music is already playing. See the note below about
+  what this does and does not fix.
+
 ## v1.9.28
 
 **"Hey Google, play Stack Bundles from My Music."**

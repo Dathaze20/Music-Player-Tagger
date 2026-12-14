@@ -405,12 +405,13 @@ var NativeBridge = (function() {
   // is a new file, so unlike setAsRingtone above it is safe to flag as a
   // ringtone: flagging the user's own song would hide it from the library
   // scan and it would vanish from My Music.
-  function saveRingtoneClip(base64Wav, name, type) {
+  function saveRingtoneClip(base64Wav, name, type, sourceUri) {
     var plugin = getPlugin('MediaStore');
     if (!plugin || !plugin.saveRingtoneClip) {
       return Promise.reject(new Error('saveRingtoneClip not available'));
     }
-    return plugin.saveRingtoneClip({ data: base64Wav, name: name, type: type });
+    return plugin.saveRingtoneClip({ data: base64Wav, name: name, type: type,
+                                     sourceUri: sourceUri || '' });
   }
 
   // Put back whatever was set before My Music first changed it. Resolves
@@ -421,6 +422,25 @@ var NativeBridge = (function() {
       return Promise.reject(new Error('resetRingtone not available'));
     }
     return plugin.resetRingtone({ type: type });
+  }
+
+  // Which song, if any, each of the three sounds is currently using.
+  // Resolves { ringtone, notification, alarm } of source content URIs, empty
+  // where this app did not set it or the setting has since been changed.
+  function getRingtoneStatus() {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.getRingtoneStatus) {
+      return Promise.resolve({ ringtone: '', notification: '', alarm: '' });
+    }
+    return plugin.getRingtoneStatus();
+  }
+
+  function setRingtoneSilent(type) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.setRingtoneSilent) {
+      return Promise.reject(new Error('setRingtoneSilent not available'));
+    }
+    return plugin.setRingtoneSilent({ type: type });
   }
 
   // Collect a spoken request the native side parked for us. Resolves
@@ -496,6 +516,8 @@ var NativeBridge = (function() {
            resetRingtone: resetRingtone,
            pickRingtone: pickRingtone,
            getPendingVoiceSearch: getPendingVoiceSearch,
+           getRingtoneStatus: getRingtoneStatus,
+           setRingtoneSilent: setRingtoneSilent,
            openWriteSettingsScreen: openWriteSettingsScreen,
            saveToDownloads: saveToDownloads, readClipboard: readClipboard,
            getAppVersion: getAppVersion, openExternal: openExternal,
