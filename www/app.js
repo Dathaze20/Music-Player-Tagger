@@ -5839,7 +5839,13 @@ function openRingtoneTrimmer(song, kind) {
     + '<div class="rt-actions rt-actions-main">'
     +   '<button class="rt-btn rt-cancel" id="rtCancel">Cancel</button>'
     +   '<button class="rt-btn rt-ok" id="rtSave" disabled>Set as ' + escHtml(what) + '</button>'
-    + '</div>';
+    + '</div>'
+    // Only when this song is the one in use. Undoing belongs where the doing
+    // happened: being told the way out is three taps away in another menu is
+    // the same as not having one.
+    + (songIsRingtone(song, kind)
+        ? '<button class="rt-btn rt-remove" id="rtRemove">Remove as ' + escHtml(what) + '</button>'
+        : '');
   document.body.appendChild(overlay);
   document.body.appendChild(card);
 
@@ -5854,6 +5860,16 @@ function openRingtoneTrimmer(song, kind) {
   }
   overlay.onclick = close;
   card.querySelector('#rtCancel').onclick = close;
+
+  var removeBtn = card.querySelector('#rtRemove');
+  if (removeBtn) removeBtn.onclick = function() {
+    close();
+    // Put back what was there before this song took the place, which is what
+    // "remove" means to the person asking. Where there is nothing to put
+    // back, resetRingtoneKind hands over to Android's picker rather than
+    // guessing at a default.
+    resetRingtoneKind(kind);
+  };
 
   var from = 0, to = RT_DEFAULT_CLIP_S, dur = 0, peaks = null;
   var canvas = card.querySelector('#rtWave');

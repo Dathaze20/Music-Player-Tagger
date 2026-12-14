@@ -9,6 +9,10 @@ the commit subjects since the previous tag.
 
 ## v1.9.30
 
+- **"Remove as ringtone", on the trim screen itself.** When the song you are
+  looking at is already your ringtone, the way to undo it is now on that
+  screen rather than three taps away in the side menu. It puts back whatever
+  you had before. The same goes for the notification sound and the alarm.
 - **The "in use" tick now shows the first time you look.** It was asking
   Android which song was the ringtone and drawing the menu in the same
   breath, so the answer always arrived just after the menu was already on

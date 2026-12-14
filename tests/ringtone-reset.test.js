@@ -364,3 +364,49 @@ describe('the mark is there the first time, not the second', () => {
     expect(fn({ contentUri: 'content://x/1' }, 'ringtone').ringtone).toBe('content://x/1');
   });
 });
+
+describe('the way out is where the way in was', () => {
+  // Being told the undo is three taps away in another menu is the same as
+  // not having one. The trim sheet is where a ringtone gets set, so it is
+  // where it gets unset.
+  const trimmer = () => jsFn(APP, 'openRingtoneTrimmer');
+
+  it('offers Remove only when this song is the one in use', () => {
+    expect(trimmer()).toMatch(/songIsRingtone\(song, kind\)[\s\S]{0,200}rtRemove/);
+    // a plain ternary with an empty alternative: no button otherwise
+    expect(trimmer()).toMatch(/\? '<button[^']*rtRemove[\s\S]{0,160}: ''/);
+  });
+
+  it('words it for the kind, not always "ringtone"', () => {
+    expect(trimmer()).toMatch(/Remove as ' \+ escHtml\(what\)/);
+  });
+
+  it('escapes that word, like every other one on the card', () => {
+    const m = trimmer().match(/Remove as ' \+ ([a-zA-Z(]+)/);
+    expect(m[1]).toMatch(/escHtml/);
+  });
+
+  it('puts back what was there rather than silencing', () => {
+    // "Remove" means stop using this song, not kill the ringtone. Where
+    // there is nothing to put back, resetRingtoneKind opens Android's picker.
+    expect(trimmer()).toMatch(/rtRemove[\s\S]{0,600}resetRingtoneKind\(kind\)/);
+  });
+
+  it('closes the trimmer before acting, so the sheet is not left behind it', () => {
+    const i = trimmer().indexOf("removeBtn.onclick");
+    const body = trimmer().slice(i, i + 600);
+    expect(body.indexOf('close()')).toBeLessThan(body.indexOf('resetRingtoneKind'));
+  });
+
+  it('does not bind the handler when the button is absent', () => {
+    expect(trimmer()).toMatch(/if \(removeBtn\) removeBtn\.onclick/);
+  });
+
+  it('is styled apart from the main pair, so it cannot be hit while reaching for Save', () => {
+    const css = readFileSync(join(root, 'www', 'style.css'), 'utf8');
+    expect(css).toMatch(/\.rt-remove \{[^}]*width: 100%/);
+    expect(css).toMatch(/\.rt-remove \{[^}]*margin-top/);
+    // quiet, not alarming: it is an undo, not a delete
+    expect(css).toMatch(/\.rt-remove \{[^}]*background: transparent/);
+  });
+});
