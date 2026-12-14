@@ -6429,6 +6429,34 @@ function handleFileImport(files) {
 // ─── Tag Editor AI Fill ───
 
 /**
+ * Turn the halo on an AI Fill button on or off.
+ *
+ * On when the record is missing something AI Fill could supply, off when it is
+ * not. The ring is a signal rather than decoration: a permanent one is
+ * invisible inside a week, and pressing for a song whose tags are already
+ * right wastes a lookup and risks replacing good tags with a database's guess.
+ *
+ * Called when an editor opens and again after a fill, so the ring goes quiet
+ * the moment it has nothing left to offer.
+ */
+var _AI_FILLABLE = ['artist', 'album', 'albumArtist', 'year', 'genre'];
+
+function _aiBtnSuggest(btn, song) {
+  if (!btn) return;
+  var wanted = false;
+  if (song) {
+    for (var i = 0; i < _AI_FILLABLE.length; i++) {
+      var v = song[_AI_FILLABLE[i]];
+      v = (v === null || v === undefined) ? '' : String(v).trim();
+      // "Unknown artist" and friends are placeholders MediaStore puts in, not
+      // answers, so a song carrying one still has the gap AI Fill is for.
+      if (!v || /^unknown( artist| album)?$/i.test(v)) { wanted = true; break; }
+    }
+  }
+  btn.classList.toggle('is-suggesting', wanted && !btn.disabled);
+}
+
+/**
  * The genre MusicBrainz files an artist under, when it has never heard of the
  * release itself.
  *
@@ -7766,8 +7794,11 @@ function openSongEditModal(songId, songKey) {
   {
     var teAiBtn = document.getElementById('teAiBtn');
     if (teAiBtn) {
+      // Ring it if this song is missing anything worth filling.
+      _aiBtnSuggest(teAiBtn, song);
       teAiBtn.onclick = function() {
         teAiBtn.disabled = true; teAiBtn.textContent = 'Looking up…';
+        teAiBtn.classList.remove('is-suggesting');
         aiFill(song).then(function(result) {
           teAiBtn.disabled = false; teAiBtn.innerHTML = '&#10004; Done';
           var filled = 0;
@@ -7802,6 +7833,8 @@ function openSongEditModal(songId, songKey) {
           }
         }).catch(function(err) {
           teAiBtn.disabled = false; teAiBtn.innerHTML = '&#10024; AI Fill';
+          // The gaps are still there, so the ring comes back and says so.
+          _aiBtnSuggest(teAiBtn, song);
           showToast('Fill error: ' + (err && err.message ? err.message : String(err)), 5000);
         });
       };
@@ -7957,8 +7990,10 @@ function openEditModal(albumName, artistName) {
 
   var editAiBtn = document.getElementById('editAiBtn');
   if (editAiBtn) {
+    _aiBtnSuggest(editAiBtn, first);
     editAiBtn.onclick = function() {
       editAiBtn.disabled = true; editAiBtn.textContent = 'Looking up…';
+      editAiBtn.classList.remove('is-suggesting');
       aiFill(first).then(function(r) {
         editAiBtn.disabled = false; editAiBtn.innerHTML = '&#10004; Done';
         var filled = 0;
@@ -8000,6 +8035,7 @@ function openEditModal(albumName, artistName) {
         }
       }).catch(function(err) {
         editAiBtn.disabled = false; editAiBtn.innerHTML = '&#10024; AI Fill';
+        _aiBtnSuggest(editAiBtn, first);
         showToast('Fill error: ' + (err && err.message ? err.message : String(err)), 5000);
       });
     };

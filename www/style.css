@@ -1914,6 +1914,62 @@ body.np-open .alpha-strip { display: none !important; }
   flex-shrink: 0;
 }
 .te-ai-btn:disabled { opacity: 0.55; cursor: default; }
+
+/* The halo.
+   AI Fill is the thing this app does that a music player does not, and it sat
+   in the corner looking like a cancel button. The ring says there is something
+   here worth pressing.
+   It is only on when the button has work to do — see _aiBtnSuggest — because a
+   ring that always spins is one people stop seeing within a week, and because
+   shouting "use me" at a record whose tags are already right, or at someone who
+   pressed it ten seconds ago, is just noise. Earning its way onto the screen is
+   what keeps it worth looking at.
+   isolation: isolate keeps the -1 layer inside the button instead of dropping
+   it behind the dialog. */
+/* The angle turns, the box does not. Rotating the element itself was the first
+   attempt and it looked broken: a pill is not square, so spinning it swept the
+   corners out past the button into two drifting lobes that collided with the
+   edge of the dialog. Animating the gradient's own angle keeps every edge
+   exactly where it is. */
+@property --halo-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+.te-ai-btn.is-suggesting {
+  position: relative;
+  isolation: isolate;
+  /* The bloom. A box-shadow rather than another layer, because it draws
+     outside the button by definition and so needs none of the masking below. */
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.45);
+}
+.te-ai-btn.is-suggesting::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  z-index: -1;
+  padding: 2px;
+  background: conic-gradient(from var(--halo-angle),
+    #f472b6, #c084fc, #60a5fa, #22d3ee, #34d399, #fbbf24, #f472b6);
+  /* Only the rim. A layer at a negative z-index paints above its parent's own
+     background — below the text, but above the fill — so without this the
+     "ring" flooded the whole pill and the button lost the violet it is known
+     by. Masking the middle out leaves the 2px edge and nothing else. */
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  animation: te-ai-halo 3.4s linear infinite;
+}
+@keyframes te-ai-halo { to { --halo-angle: 360deg; } }
+
+/* Someone who has asked their phone to stop animating things means it. The
+   ring still marks the button, it just holds still. */
+@media (prefers-reduced-motion: reduce) {
+  .te-ai-btn.is-suggesting::before,
+  .te-ai-btn.is-suggesting::after { animation: none; }
+}
 @keyframes te-flash {
   0%   { background: rgba(16,185,129,0.35); border-radius: 4px; }
   70%  { background: rgba(16,185,129,0.15); }
