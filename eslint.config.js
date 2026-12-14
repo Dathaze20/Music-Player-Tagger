@@ -22,6 +22,7 @@ module.exports = [
         setInterval: 'readonly',
         clearInterval: 'readonly',
         fetch: 'readonly',
+        btoa: 'readonly',
         Audio: 'readonly',
         Image: 'readonly',
         FileReader: 'readonly',

@@ -5355,11 +5355,11 @@ function openNowPlayingMenu() {
         action: function() { openSleepTimerSheet(); } },
       'divider',
       { icon: '&#128241;', label: 'Use as ringtone',
-        action: function() { setSongAs(menuSong, 'ringtone'); } },
+        action: function() { openRingtoneTrimmer(menuSong, 'ringtone'); } },
       { icon: '&#128276;', label: 'Use as notification sound',
-        action: function() { setSongAs(menuSong, 'notification'); } },
+        action: function() { openRingtoneTrimmer(menuSong, 'notification'); } },
       { icon: '&#9200;', label: 'Use as alarm',
-        action: function() { setSongAs(menuSong, 'alarm'); } }
+        action: function() { openRingtoneTrimmer(menuSong, 'alarm'); } }
     ]
   );
 }
@@ -5381,6 +5381,319 @@ var RINGTONE_KINDS = {
 
 // A ringtone somebody asked for that is waiting on Android's permission switch.
 var _pendingRingtone = null;
+
+// ─── Ringtone trimmer ───
+//
+// A ringtone is a few seconds of a song, and which few seconds matters more
+// than which song. Pointing Android at a four-minute file and hoping it opens
+// on the right bar is not choosing a ringtone.
+//
+// The clip is cut here rather than natively because the whole file is already
+// reachable from the page — playback goes through Capacitor's file bridge, so
+// fetch() and decodeAudioData() give real samples, and the same samples draw
+// the waveform you are dragging over. The native side only has to write bytes.
+//
+// It writes a NEW file rather than flagging the song. setAsRingtone below
+// explains why flagging the song is a trap: the library scan excludes
+// ringtone-flagged files, so the song would disappear from My Music. A clip is
+// not the song, so it can carry the flag safely and show up in Android's own
+// picker under its own name.
+
+var RT_MAX_CLIP_S = 40;      // Android stops being reasonable past about this
+var RT_DEFAULT_CLIP_S = 30;
+
+var _rtBuffer = null;        // decoded source, kept while the sheet is open
+var _rtPreview = null;       // the preview's audio context
+var _rtPreviewSrc = null;
+
+function rtFormatTime(s) {
+  s = Math.max(0, s);
+  var m = Math.floor(s / 60);
+  var r = s - m * 60;
+  return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1);
+}
+
+// Peaks for the drawing, one pair per pixel column. Reading every sample of a
+// five-minute track for a 320px picture is thousands of times more work than
+// the picture can show.
+function rtPeaks(buffer, columns) {
+  var ch = buffer.getChannelData(0);
+  var per = Math.max(1, Math.floor(ch.length / columns));
+  var out = [];
+  for (var c = 0; c < columns; c++) {
+    var start = c * per;
+    var end = Math.min(ch.length, start + per);
+    var peak = 0;
+    // Stepping rather than reading every sample: at this zoom the difference
+    // is invisible and the saving is the difference between instant and not.
+    var step = Math.max(1, Math.floor((end - start) / 400));
+    for (var i = start; i < end; i += step) {
+      var v = ch[i] < 0 ? -ch[i] : ch[i];
+      if (v > peak) peak = v;
+    }
+    out.push(peak);
+  }
+  return out;
+}
+
+function rtDrawWave(canvas, peaks, startFrac, endFrac) {
+  var ctx = canvas.getContext('2d');
+  var w = canvas.width, h = canvas.height;
+  var mid = h / 2;
+  ctx.clearRect(0, 0, w, h);
+  var colW = w / peaks.length;
+  for (var i = 0; i < peaks.length; i++) {
+    var frac = i / peaks.length;
+    var inside = frac >= startFrac && frac <= endFrac;
+    ctx.fillStyle = inside ? '#00a89e' : 'rgba(136,144,160,0.38)';
+    var barH = Math.max(1.5, peaks[i] * (h * 0.88));
+    ctx.fillRect(i * colW, mid - barH / 2, Math.max(1, colW - 0.5), barH);
+  }
+}
+
+// 16-bit PCM in a RIFF wrapper. Every Android build can play one, which an
+// encoder's output is not guaranteed to be, and it needs no encoder at all.
+function rtEncodeWav(buffer, fromSec, toSec) {
+  var rate = buffer.sampleRate;
+  var chans = Math.min(2, buffer.numberOfChannels);
+  var first = Math.floor(fromSec * rate);
+  var last = Math.min(buffer.length, Math.floor(toSec * rate));
+  var frames = Math.max(0, last - first);
+  var bytes = frames * chans * 2;
+
+  var out = new ArrayBuffer(44 + bytes);
+  var view = new DataView(out);
+  var str = function(off, s) {
+    for (var i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  str(0, 'RIFF');  view.setUint32(4, 36 + bytes, true);
+  str(8, 'WAVE');  str(12, 'fmt ');
+  view.setUint32(16, 16, true);          // PCM header length
+  view.setUint16(20, 1, true);           // PCM, uncompressed
+  view.setUint16(22, chans, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * chans * 2, true);
+  view.setUint16(32, chans * 2, true);
+  view.setUint16(34, 16, true);
+  str(36, 'data'); view.setUint32(40, bytes, true);
+
+  var data = [];
+  for (var c = 0; c < chans; c++) data.push(buffer.getChannelData(c));
+  var off = 44;
+  // A hard cut at either end clicks. Twenty milliseconds is under the ear's
+  // notice and long enough to stop it.
+  var ramp = Math.min(Math.floor(rate * 0.02), Math.floor(frames / 2));
+  for (var f = 0; f < frames; f++) {
+    var gain = 1;
+    if (ramp > 0) {
+      if (f < ramp) gain = f / ramp;
+      else if (f >= frames - ramp) gain = (frames - 1 - f) / ramp;
+    }
+    for (var cc = 0; cc < chans; cc++) {
+      var sample = data[cc][first + f] * gain;
+      if (sample > 1) sample = 1; else if (sample < -1) sample = -1;
+      view.setInt16(off, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+      off += 2;
+    }
+  }
+  return out;
+}
+
+function rtToBase64(arrayBuffer) {
+  var b = new Uint8Array(arrayBuffer);
+  var chunk = 0x8000;      // building one giant string argument blows the stack
+  var parts = [];
+  for (var i = 0; i < b.length; i += chunk) {
+    parts.push(String.fromCharCode.apply(null, b.subarray(i, i + chunk)));
+  }
+  return btoa(parts.join(''));
+}
+
+function rtStopPreview() {
+  if (_rtPreviewSrc) { try { _rtPreviewSrc.stop(); } catch (e) {} _rtPreviewSrc = null; }
+}
+
+function openRingtoneTrimmer(song, kind) {
+  var what = RINGTONE_KINDS[kind] || kind;
+  if (!song || !song.url) { setSongAs(song, kind); return; }
+
+  var overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:420;';
+  var card = document.createElement('div');
+  card.className = 'rt-card';
+  card.innerHTML =
+      '<div class="rt-title">Trim your ' + escHtml(what) + '</div>'
+    + '<div class="rt-song">' + escHtml(song.title || 'This song') + '</div>'
+    + '<div class="rt-stage" id="rtStage">'
+    +   '<div class="rt-loading" id="rtLoading">Reading the song…</div>'
+    +   '<canvas id="rtWave" class="rt-wave hidden"></canvas>'
+    +   '<div class="rt-handle hidden" id="rtH1" data-h="1"></div>'
+    +   '<div class="rt-handle hidden" id="rtH2" data-h="2"></div>'
+    + '</div>'
+    + '<div class="rt-times"><span id="rtFrom">0:00.0</span>'
+    +   '<span id="rtLen" class="rt-len"></span>'
+    +   '<span id="rtTo">0:00.0</span></div>'
+    + '<div class="rt-actions">'
+    +   '<button class="rt-btn" id="rtPreview" disabled>&#9654; Preview</button>'
+    +   '<button class="rt-btn" id="rtWhole" disabled>Whole song</button>'
+    + '</div>'
+    + '<div class="rt-actions rt-actions-main">'
+    +   '<button class="rt-btn rt-cancel" id="rtCancel">Cancel</button>'
+    +   '<button class="rt-btn rt-ok" id="rtSave" disabled>Set as ' + escHtml(what) + '</button>'
+    + '</div>';
+  document.body.appendChild(overlay);
+  document.body.appendChild(card);
+
+  var closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    rtStopPreview();
+    _rtBuffer = null;
+    overlay.remove();
+    card.remove();
+  }
+  overlay.onclick = close;
+  card.querySelector('#rtCancel').onclick = close;
+
+  var from = 0, to = RT_DEFAULT_CLIP_S, dur = 0, peaks = null;
+  var canvas = card.querySelector('#rtWave');
+  var h1 = card.querySelector('#rtH1'), h2 = card.querySelector('#rtH2');
+  var elFrom = card.querySelector('#rtFrom'), elTo = card.querySelector('#rtTo');
+  var elLen = card.querySelector('#rtLen');
+
+  function redraw() {
+    if (!peaks || !dur) return;
+    rtDrawWave(canvas, peaks, from / dur, to / dur);
+    h1.style.left = (from / dur * 100) + '%';
+    h2.style.left = (to / dur * 100) + '%';
+    elFrom.textContent = rtFormatTime(from);
+    elTo.textContent = rtFormatTime(to);
+    elLen.textContent = (to - from).toFixed(1) + 's';
+  }
+
+  function setEdge(which, seconds) {
+    if (which === 1) {
+      from = Math.max(0, Math.min(seconds, dur - 1));
+      if (to <= from + 1) to = Math.min(dur, from + 1);
+      // Dragging the start past the length limit takes the end with it rather
+      // than refusing to move, which reads as the handle being stuck.
+      if (to - from > RT_MAX_CLIP_S) to = from + RT_MAX_CLIP_S;
+    } else {
+      to = Math.min(dur, Math.max(seconds, from + 1));
+      if (to - from > RT_MAX_CLIP_S) from = Math.max(0, to - RT_MAX_CLIP_S);
+    }
+    redraw();
+  }
+
+  function dragger(handle, which) {
+    var move = function(clientX) {
+      var r = canvas.getBoundingClientRect();
+      var frac = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+      setEdge(which, frac * dur);
+    };
+    handle.addEventListener('touchmove', function(e) {
+      e.preventDefault(); move(e.touches[0].clientX);
+    }, { passive: false });
+    handle.addEventListener('mousedown', function() {
+      var mm = function(e) { move(e.clientX); };
+      var mu = function() {
+        document.removeEventListener('mousemove', mm);
+        document.removeEventListener('mouseup', mu);
+      };
+      document.addEventListener('mousemove', mm);
+      document.addEventListener('mouseup', mu);
+    });
+  }
+
+  card.querySelector('#rtPreview').onclick = function() {
+    if (!_rtBuffer) return;
+    rtStopPreview();
+    try {
+      if (!_rtPreview) _rtPreview = new (window.AudioContext || window.webkitAudioContext)();
+      if (_rtPreview.state === 'suspended') _rtPreview.resume();
+      var src = _rtPreview.createBufferSource();
+      src.buffer = _rtBuffer;
+      src.connect(_rtPreview.destination);
+      src.start(0, from, to - from);
+      _rtPreviewSrc = src;
+    } catch (e) {
+      showToast('Could not play the preview', 2500);
+    }
+  };
+
+  card.querySelector('#rtWhole').onclick = function() {
+    close();
+    setSongAs(song, kind);   // the old instant path, whole file, no new file
+  };
+
+  card.querySelector('#rtSave').onclick = function() {
+    var btn = card.querySelector('#rtSave');
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    rtStopPreview();
+    var wav;
+    try {
+      wav = rtEncodeWav(_rtBuffer, from, to);
+    } catch (e) {
+      btn.disabled = false; btn.textContent = 'Set as ' + what;
+      showToast('Could not cut that clip', 3000);
+      return;
+    }
+    var name = (song.title || 'Clip').replace(/[^\w \-]+/g, '').slice(0, 40) || 'Clip';
+    NativeBridge.saveRingtoneClip(rtToBase64(wav), name, kind).then(function(res) {
+      if (res && res.needsPermission) {
+        close();
+        showToast('Android needs permission first — use "Use as ' + what + '" once to grant it', 6000);
+        return;
+      }
+      close();
+      showToast('✓ ' + (to - from).toFixed(0) + 's of ' + (song.title || 'that song')
+        + ' is now your ' + what, 4000);
+    }).catch(function(err) {
+      btn.disabled = false; btn.textContent = 'Set as ' + what;
+      showToast('Could not set the ' + what + ': '
+        + (err && err.message ? err.message : String(err)), 5000);
+    });
+  };
+
+  // Read the file and decode it. Everything above is waiting on this.
+  fetch(song.url).then(function(r) { return r.arrayBuffer(); }).then(function(buf) {
+    var ctx = new (window.AudioContext || window.webkitAudioContext)();
+    return new Promise(function(resolve, reject) {
+      // The callback form, because the promise form is the newer of the two
+      // and this runs in whatever WebView the phone shipped with.
+      ctx.decodeAudioData(buf, resolve, reject);
+    });
+  }).then(function(decoded) {
+    if (closed) return;
+    _rtBuffer = decoded;
+    dur = decoded.duration;
+    to = Math.min(dur, RT_DEFAULT_CLIP_S);
+    card.querySelector('#rtLoading').remove();
+    canvas.classList.remove('hidden');
+    h1.classList.remove('hidden');
+    h2.classList.remove('hidden');
+    var stage = card.querySelector('#rtStage');
+    canvas.width = Math.max(160, Math.round(stage.clientWidth * 2));   // crisp on a phone
+    canvas.height = 200;
+    peaks = rtPeaks(decoded, Math.min(320, Math.round(stage.clientWidth)));
+    dragger(h1, 1);
+    dragger(h2, 2);
+    ['rtPreview', 'rtWhole', 'rtSave'].forEach(function(id) {
+      card.querySelector('#' + id).disabled = false;
+    });
+    redraw();
+  }).catch(function() {
+    if (closed) return;
+    // Decoding can fail on a codec the WebView will not take. Falling back to
+    // the whole file is worse than trimming and far better than nothing.
+    close();
+    showToast('Could not read that file to trim it — setting the whole song', 4000);
+    setSongAs(song, kind);
+  });
+}
 
 function setSongAs(song, kind) {
   var what = RINGTONE_KINDS[kind] || kind;

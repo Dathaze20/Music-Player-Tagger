@@ -19,6 +19,7 @@ import android.media.MediaScannerConnection;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.provider.DocumentsContract;
@@ -1964,6 +1965,125 @@ public class MediaStorePlugin extends Plugin {
      * back as its own result rather than an error: the caller explains what the
      * screen is for before sending anyone to it.
      */
+    /**
+     * Write a trimmed clip as its own file and make it the ringtone,
+     * notification sound or alarm.
+     *
+     * Unlike setAsRingtone, which points Settings at the user's own song, this
+     * creates a new file — and that difference is what makes it safe to set
+     * MediaStore's IS_RINGTONE / IS_NOTIFICATION / IS_ALARM flag here. The
+     * library scan excludes those three flags, so flagging the song itself
+     * would delete it from My Music on the next scan. A clip is not the song,
+     * so it can carry the flag, which is what puts it in Android's own picker
+     * under a name rather than as an anonymous URI.
+     *
+     * The bytes arrive as base64 WAV. Cutting the audio is done in the page,
+     * where the file is already decoded to draw the waveform being dragged
+     * over; doing it again here would mean decoding it twice.
+     */
+    @PluginMethod
+    public void saveRingtoneClip(PluginCall call) {
+        String b64  = call.getString("data", "");
+        String name = call.getString("name", "Clip");
+        String kind = String.valueOf(call.getString("type", "ringtone")).toLowerCase();
+
+        if (b64 == null || b64.isEmpty()) {
+            call.reject("saveRingtoneClip: no audio");
+            return;
+        }
+
+        int    type;
+        String dir;
+        String flag;
+        if ("notification".equals(kind)) {
+            type = RingtoneManager.TYPE_NOTIFICATION;
+            dir  = Environment.DIRECTORY_NOTIFICATIONS;
+            flag = MediaStore.Audio.Media.IS_NOTIFICATION;
+        } else if ("alarm".equals(kind)) {
+            type = RingtoneManager.TYPE_ALARM;
+            dir  = Environment.DIRECTORY_ALARMS;
+            flag = MediaStore.Audio.Media.IS_ALARM;
+        } else {
+            type = RingtoneManager.TYPE_RINGTONE;
+            dir  = Environment.DIRECTORY_RINGTONES;
+            flag = MediaStore.Audio.Media.IS_RINGTONE;
+        }
+
+        Context ctx = getContext();
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.System.canWrite(ctx)) {
+            JSObject res = new JSObject();
+            res.put("success", false);
+            res.put("needsPermission", true);
+            call.resolve(res);
+            return;
+        }
+
+        try {
+            byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+            if (bytes.length == 0) throw new Exception("empty clip");
+
+            // Keep the name recognisable in Android's picker, and keep it a
+            // legal file name on every filesystem Android has shipped.
+            String safe = name.replaceAll("[^A-Za-z0-9 _-]", "").trim();
+            if (safe.isEmpty()) safe = "Clip";
+            if (safe.length() > 40) safe = safe.substring(0, 40).trim();
+            String fileName = safe + " (My Music).wav";
+
+            ContentResolver resolver = ctx.getContentResolver();
+            Uri collection = (Build.VERSION.SDK_INT >= 29)
+                ? MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+
+            // Trimming the same song twice should replace the clip, not leave
+            // a drawerful of near-identical ringtones behind.
+            try {
+                resolver.delete(collection,
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                    new String[]{ fileName });
+            } catch (Exception ignored) {}
+
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+            cv.put(MediaStore.MediaColumns.MIME_TYPE, "audio/x-wav");
+            cv.put(MediaStore.Audio.Media.TITLE, safe);
+            cv.put(flag, 1);
+            cv.put(MediaStore.Audio.Media.IS_MUSIC, 0);
+            if (Build.VERSION.SDK_INT >= 29) {
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, dir);
+                // Hidden from other apps until the bytes are actually there,
+                // so nothing can read a half-written ringtone.
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            } else {
+                File folder = Environment.getExternalStoragePublicDirectory(dir);
+                if (!folder.exists()) folder.mkdirs();
+                cv.put(MediaStore.MediaColumns.DATA, new File(folder, fileName).getAbsolutePath());
+            }
+
+            Uri item = resolver.insert(collection, cv);
+            if (item == null) throw new Exception("could not create the file");
+
+            OutputStream out = resolver.openOutputStream(item);
+            if (out == null) throw new Exception("could not write the file");
+            try { out.write(bytes); } finally { out.close(); }
+
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                resolver.update(item, done, null, null);
+            }
+
+            RingtoneManager.setActualDefaultRingtoneUri(ctx, type, item);
+
+            JSObject res = new JSObject();
+            res.put("success", true);
+            res.put("uri", item.toString());
+            res.put("bytes", bytes.length);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("saveRingtoneClip: " + e.getMessage());
+        }
+    }
+
     @PluginMethod
     public void setAsRingtone(PluginCall call) {
         String uriStr = call.getString("contentUri", "");
