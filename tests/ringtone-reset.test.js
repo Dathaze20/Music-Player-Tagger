@@ -306,3 +306,61 @@ describe('seeing which song is in use', () => {
     expect(fn({ contentUri: 'content://x/7' }, 'alarm')).toBe(false);
   });
 });
+
+describe('the mark is there the first time, not the second', () => {
+  // The first version asked Android for the status and built the menu in the
+  // same breath. The answer always arrived after the menu was already on
+  // screen, so setting a ringtone and looking straight away showed nothing —
+  // which reads exactly like the feature not working.
+  it('records the answer at the one moment it is known for free', () => {
+    expect(APP).toMatch(/function noteRingtoneLocally/);
+    // at every place a ringtone is actually set
+    const trimmer = jsFn(APP, 'openRingtoneTrimmer');
+    expect(trimmer).toMatch(/noteRingtoneLocally\(song, kind\)/);
+    expect(jsFn(APP, 'setSongAs')).toMatch(/noteRingtoneLocally\(song, kind\)/);
+    expect(jsFn(APP, 'retryPendingRingtone')).toMatch(/noteRingtoneLocally\(p\.song, p\.kind\)/);
+  });
+
+  it('clears it again at every place a ringtone is taken away', () => {
+    expect(jsFn(APP, 'resetRingtoneKind')).toMatch(/_ringtoneStatus\[kind\] = ''/);
+    expect(jsFn(APP, 'silenceRingtoneKind')).toMatch(/_ringtoneStatus\[kind\] = ''/);
+    expect(jsFn(APP, 'pickRingtoneKind')).toMatch(/_ringtoneStatus\[kind\] = ''/);
+  });
+
+  it('is read once at startup, so the first menu of a session knows', () => {
+    expect(APP).toMatch(/setTimeout\(refreshRingtoneStatus/);
+  });
+
+  it('redraws an open menu when a late answer disagrees', () => {
+    const fn = jsFn(APP, 'refreshRingtoneStatus');
+    expect(fn).toMatch(/var changed =/);
+    expect(fn).toMatch(/if \(changed && _bsIsNowPlayingMenu\(\)\) openNowPlayingMenu\(\)/);
+  });
+
+  it('only redraws when something actually changed, or it would loop', () => {
+    // openNowPlayingMenu asks for a refresh, so an unconditional redraw
+    // would ask again, redraw again, for ever.
+    const fn = jsFn(APP, 'refreshRingtoneStatus');
+    expect(fn.indexOf('_ringtoneStatus = st')).toBeLessThan(fn.indexOf('if (changed'));
+  });
+
+  it('does not redraw somebody else\'s sheet into the menu', () => {
+    // The bottom sheet is shared by half the app — the playlist picker, the
+    // sleep timer, the boost levels.
+    const fn = jsFn(APP, '_bsIsNowPlayingMenu');
+    expect(fn).toMatch(/#bsHeader \.bs-name/);
+    expect(fn).toMatch(/classList\.contains\('hidden'\)/);
+  });
+
+  it('notes nothing for a kind that is not one of the three', () => {
+    const fn = new Function(`
+      var RINGTONE_KINDS = { ringtone: 'ringtone', notification: 'notification sound', alarm: 'alarm sound' };
+      var _ringtoneStatus = { ringtone: '', notification: '', alarm: '' };
+      ${jsFn(APP, 'noteRingtoneLocally')}
+      return function (song, kind) { noteRingtoneLocally(song, kind); return _ringtoneStatus; };
+    `)();
+    expect(fn({ contentUri: 'content://x/1' }, 'nonsense').ringtone).toBe('');
+    expect(fn(null, 'ringtone').ringtone).toBe('');
+    expect(fn({ contentUri: 'content://x/1' }, 'ringtone').ringtone).toBe('content://x/1');
+  });
+});

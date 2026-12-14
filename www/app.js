@@ -5403,8 +5403,33 @@ function refreshRingtoneStatus() {
   if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative() ||
       !NativeBridge.getRingtoneStatus) return;
   NativeBridge.getRingtoneStatus().then(function(st) {
-    if (st) _ringtoneStatus = st;
+    if (!st) return;
+    var changed = st.ringtone !== _ringtoneStatus.ringtone
+               || st.notification !== _ringtoneStatus.notification
+               || st.alarm !== _ringtoneStatus.alarm;
+    _ringtoneStatus = st;
+    // The menu is built the instant this is asked for, so the answer always
+    // arrives after it is on screen. Without this, the first open after
+    // setting a ringtone shows no mark and the mark only turns up on the
+    // second — which reads exactly like the feature not working.
+    if (changed && _bsIsNowPlayingMenu()) openNowPlayingMenu();
   }).catch(function() {});
+}
+
+// The Now Playing menu is a bottom sheet, and the sheet is shared by half
+// the app. Rebuilding it blindly would redraw somebody's playlist picker.
+function _bsIsNowPlayingMenu() {
+  var sheet = document.getElementById('bottomSheet');
+  if (!sheet || sheet.classList.contains('hidden')) return false;
+  return !!document.querySelector('#bsHeader .bs-name');
+}
+
+// Setting one is the one moment the app knows the answer without asking.
+// Recording it here means the mark is there the very first time the menu is
+// opened afterwards, rather than a round trip later.
+function noteRingtoneLocally(song, kind) {
+  if (!song || !RINGTONE_KINDS[kind]) return;
+  _ringtoneStatus[kind] = song.contentUri || '';
 }
 
 // True when this song is what that sound currently plays — whether it was
@@ -5923,6 +5948,7 @@ function openRingtoneTrimmer(song, kind) {
         return;
       }
       close();
+      noteRingtoneLocally(song, kind);
       showToast('✓ ' + (to - from).toFixed(0) + 's of ' + (song.title || 'that song')
         + ' is now your ' + what, 4000);
     }).catch(function(err) {
@@ -5995,6 +6021,7 @@ function setSongAs(song, kind) {
       }
       return;
     }
+    noteRingtoneLocally(song, kind);
     showToast('✓ ' + song.title + ' is now your ' + what);
   }).catch(function(err) {
     showToast('Could not set the ' + what + ': ' + (err && err.message ? err.message : String(err)), 5000);
@@ -6015,6 +6042,7 @@ function resetRingtoneKind(kind) {
   NativeBridge.resetRingtone(kind).then(function(res) {
     if (res && res.needsPermission) { _ringtonePermissionToast(); return; }
     if (res && res.restored) {
+      _ringtoneStatus[kind] = '';
       showToast(res.silent
         ? '\u2713 Your ' + what + ' is silent again, as it was'
         : '\u2713 Your ' + what + ' is back to what it was before', 4000);
@@ -6069,6 +6097,7 @@ function pickRingtoneKind(kind) {
   NativeBridge.pickRingtone(kind).then(function(r) {
     if (r && r.needsPermission) { _ringtonePermissionToast(); return; }
     if (r && r.picked) {
+      _ringtoneStatus[kind] = '';
       showToast(r.silent ? '\u2713 Your ' + what + ' is now silent'
                          : '\u2713 Your ' + what + ' is set', 3000);
     }
@@ -6085,6 +6114,7 @@ function silenceRingtoneKind(kind) {
   var what = RINGTONE_KINDS[kind] || kind;
   NativeBridge.setRingtoneSilent(kind).then(function(r) {
     if (r && r.needsPermission) { _ringtonePermissionToast(); return; }
+    _ringtoneStatus[kind] = '';
     showToast('\u2713 No ' + what + ' \u2014 silent', 3500);
   }).catch(function(err) {
     showToast('Could not silence the ' + what + ': ' + (err && err.message ? err.message : String(err)), 4000);
@@ -6105,6 +6135,7 @@ function retryPendingRingtone() {
         showToast('Not set — "Allow modifying system settings" is still off', 5000);
         return;
       }
+      noteRingtoneLocally(p.song, p.kind);
       showToast('✓ ' + p.song.title + ' is now your ' + what, 4000);
     }).catch(function() {
       showToast('Could not set the ' + what, 4000);
@@ -11359,6 +11390,10 @@ setTimeout(autoCheckForUpdates, UPD_FIRST_DELAY_MS);
 // library is loaded, because there is nothing to search until it is, and
 // early enough that it still feels like an answer.
 setTimeout(checkPendingVoiceSearch, 1200);
+
+// Which song is which sound, read once at startup so the first time the menu
+// is opened it already knows rather than finding out just after.
+setTimeout(refreshRingtoneStatus, 1500);
 
 // Lock screen / notification controls
 initMediaSession();
