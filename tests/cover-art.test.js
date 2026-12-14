@@ -727,9 +727,14 @@ describe('the app asks in its own voice', () => {
   it('is styled, and holds still for reduced motion', () => {
     expect(CSS).toMatch(/\.ac-overlay \{/);
     expect(CSS).toMatch(/\.ac-card \{/);
-    const rm = CSS.slice(CSS.lastIndexOf('prefers-reduced-motion'));
-    expect(rm).toMatch(/\.ac-card/);
-    expect(rm).toMatch(/animation: none/);
+    // Find the reduced-motion block that is about this dialog, rather than
+    // whichever one happens to sit last in the file — the last one belongs to
+    // whatever was added most recently, which is not this.
+    const blocks = CSS.split('prefers-reduced-motion').slice(1);
+    const mine = blocks.filter((b) => b.slice(0, b.indexOf('\n}')).includes('.ac-'));
+    expect(mine.length).toBe(1);
+    expect(mine[0]).toMatch(/\.ac-card/);
+    expect(mine[0]).toMatch(/animation: none/);
   });
 });
 

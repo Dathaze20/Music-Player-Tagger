@@ -9,9 +9,16 @@ the commit subjects since the previous tag.
 
 ## v1.9.23
 
-The "an update is available" strip comes back after you install one.
+The update notice comes back after you install one, and it no longer takes
+over the screen to say so.
 
 ### In this version
+
+- The notice is now a small bubble under the menu button with its point on it,
+  saying which version is out. Tap it to update. It fades on its own after
+  about five seconds, and the menu button keeps a dot until you do update, so
+  the news does not disappear with it. The menu row still reads "Update to
+  vX.Y.Z" with a dot of its own.
 
 - The app checks for a new version at most once a day, and it used to count
   that check by the clock alone. Install an update and it kept the old answer

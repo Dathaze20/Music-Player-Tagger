@@ -349,3 +349,100 @@ describe('every site that records a check records the build with it', () => {
     expect(extract('autoCheckForUpdates')).toContain('_updCheckedRecently()');
   });
 });
+
+// ─── The nudge, and the dot that outlives it ───
+//
+// What the notice looks like is a product decision, but two parts of it are
+// load-bearing and easy to break by accident: the nudge has to take itself
+// away, and the dot on the menu button has to stay after it does. Lose the
+// first and it is a strip again; lose the second and the news leaves with the
+// nudge, which is the whole reason the strip used to sit there.
+const CSS = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '..', 'www', 'style.css'),
+  'utf8'
+);
+
+describe('the nudge says it once and goes', () => {
+  const nudge = () => extract('maybeShowUpdateBanner');
+
+  it('takes itself away without being asked', () => {
+    expect(nudge()).toMatch(/setTimeout\(function\(\)\s*\{\s*_updHideNudge\(n\);\s*\},\s*UPD_NUDGE_MS\)/);
+  });
+
+  it('stays long enough to read and not long enough to annoy', () => {
+    const ms = Number(SRC.match(/var UPD_NUDGE_MS\s*=\s*(\d+)/)[1]);
+    expect(ms).toBeGreaterThanOrEqual(3000);
+    expect(ms).toBeLessThanOrEqual(6000);
+  });
+
+  it('opens the update dialog when tapped, and only then', () => {
+    const fn = nudge();
+    expect(fn).toMatch(/n\.onclick = open/);
+    expect(fn).toMatch(/_promptUpdate\(/);
+    // Nothing may start a download on its own; the dialog's own button does.
+    expect(fn).not.toMatch(/downloadApk|startDownload/);
+  });
+
+  it('cancels the fade when it is tapped, so it cannot vanish mid-press', () => {
+    expect(nudge()).toMatch(/clearTimeout\(hide\)/);
+  });
+
+  it('can be reached from a keyboard as well as a thumb', () => {
+    const fn = nudge();
+    expect(fn).toMatch(/tabindex/);
+    expect(fn).toMatch(/onkeydown/);
+  });
+
+  it('does not put a second one up over the first', () => {
+    expect(nudge()).toMatch(/getElementById\('updNudge'\)/);
+  });
+
+  it('still honours a "Later" left by an earlier build', () => {
+    expect(nudge()).toMatch(/_updSnoozedFor\(info\.tag\)/);
+  });
+
+  it('escapes the version it prints rather than trusting the tag', () => {
+    expect(nudge()).toMatch(/escHtml\(info\.tag\)/);
+  });
+
+  it('no longer builds the wide bottom strip', () => {
+    expect(nudge()).not.toMatch(/battery-banner/);
+  });
+});
+
+describe('the dot on the menu button carries the news', () => {
+  it('goes up and comes down with the drawer row', () => {
+    const fn = extract('_updMarkDrawer');
+    expect(fn).toMatch(/_updMarkMenu\(!!info\)/);
+  });
+
+  it('is set before the drawer row is given up on', () => {
+    // The drawer's row can be absent; the menu button is always there, and the
+    // dot is the part that has to be right.
+    const fn = extract('_updMarkDrawer');
+    expect(fn.indexOf('_updMarkMenu')).toBeLessThan(fn.indexOf('if (!btn || !label) return;'));
+  });
+
+  it('marks the real menu button', () => {
+    expect(extract('_updMarkMenu')).toMatch(/getElementById\('menuBtn'\)/);
+  });
+
+  it('is drawn, and is a dot rather than a word', () => {
+    expect(CSS).toMatch(/#menuBtn\.has-update::after/);
+    const dot = CSS.slice(CSS.indexOf('#menuBtn.has-update::after'));
+    expect(dot.slice(0, dot.indexOf('\n}'))).toMatch(/border-radius: 50%/);
+  });
+
+  it('is still shown while the nudge is gone, because nothing removes it', () => {
+    expect(extract('_updHideNudge')).not.toMatch(/has-update|_updMarkMenu/);
+  });
+});
+
+describe('the nudge holds still for reduced motion', () => {
+  it('has a block of its own that turns the animation off', () => {
+    const blocks = CSS.split('prefers-reduced-motion').slice(1);
+    const mine = blocks.filter((b) => b.slice(0, b.indexOf('\n}')).includes('.upd-nudge'));
+    expect(mine.length).toBe(1);
+    expect(mine[0]).toMatch(/animation: none/);
+  });
+});
