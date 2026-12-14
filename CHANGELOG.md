@@ -7,6 +7,29 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.20
+
+A found cover and a cover you picked are now the same thing, and nothing gets
+cut off one without asking you first.
+
+- **A picked cover is stored at the same size as a found one.** Picking a
+  picture from your phone stored it at 512 pixels; a cover found on the archive
+  is stored at 1200. Side by side in the same grid, the two could not help
+  looking different. Both are 1200 now, at the same quality, from one setting
+  rather than two numbers that happened to agree. 512 was also below the 600
+  the big now-playing view asks for, so a picked cover was being enlarged for
+  that one screen and going slightly soft in it. Covers already in your library
+  are not touched — this is about new ones
+- **Nothing is cut off a cover without asking.** A cover is square. One that is
+  not is somebody's scan with extra around the edges, and making it fit a
+  square means slicing a strip off each side — which is exactly where a
+  parental advisory mark, or anything else in a corner, lives. That slicing
+  used to happen silently, so a cover could come back with a corner quietly
+  missing. It now says what shape the picture is, how much would come off, and
+  what that can take with it, and offers the web search instead. A couple of
+  percent off square is scanning slop rather than lost artwork and passes
+  without a word
+
 ## v1.9.19
 
 Found covers come back sharp and square, the way a picked one always has.
