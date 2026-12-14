@@ -33,6 +33,17 @@ function extract(name) {
   throw new Error(`could not find the end of ${name}()`);
 }
 
+// The listener behind the phone picker, which turns a chosen photo into the
+// art that gets written. Sliced out by its input id so the assertions cannot
+// drift onto some other canvas pass elsewhere in the file.
+function pickerBlock() {
+  const start = SRC.indexOf("var artInput = document.getElementById('albumArtPickerInput')");
+  if (start < 0) throw new Error('app.js no longer wires up the album art picker');
+  const end = SRC.indexOf('function _pickArt', start);
+  if (end < 0) throw new Error('could not find the end of the picker block');
+  return SRC.slice(start, end);
+}
+
 function load(names, scope) {
   const keys = Object.keys(scope);
   const body = names.map(extract).join('\n');
@@ -237,6 +248,24 @@ describe('finding the cover', () => {
     expect([250, 500, 1200]).toContain(Number(m[1]));
   });
 
+  // A cover chosen from the phone and a cover found on the archive sit side by
+  // side in the same grid. If they are stored at different sizes one of them
+  // looks out of place, so they are deliberately the same number — not two
+  // numbers that happen to match today and drift apart at the next change.
+  it('a picked cover is stored at exactly the size a found one is', () => {
+    const block = pickerBlock();
+    const pick = block.match(/var sz = (\w+);/);
+    expect(pick, 'the picker no longer sets a size').toBeTruthy();
+    expect(pick[1]).toBe('COVER_ART_SIZE');
+  });
+
+  it('and at the same quality', () => {
+    const q = pickerBlock().match(/toDataURL\('image\/jpeg', (0\.\d+)\)/);
+    expect(q, 'the picker no longer encodes to JPEG').toBeTruthy();
+    // 0.92 here against JPEG quality 92 on the native side.
+    expect(Math.round(Number(q[1]) * 100)).toBe(92);
+  });
+
   it('asks for a real size before falling back to the raw upload', async () => {
     const fetchImage = vi.fn(() => Promise.resolve({ found: false }));
     const { lookupCoverArt } = setup({ mb: () => Promise.resolve(hit), fetchImage });
@@ -365,6 +394,40 @@ describe('saying how good the cover actually is', () => {
     expect(apply).toBeGreaterThan(-1);
     expect(warn).toBeGreaterThan(apply);
     expect(menu.slice(warn)).toMatch(/searchCoverArtOnWeb\(song\)/);
+  });
+
+  // A cover is square. One that is not is somebody's scan with extra around
+  // it, and squaring it takes a slice off each side — exactly where a parental
+  // advisory mark sits. Nothing may be cut without asking first.
+  it('carries the shape it arrived in, before anything was cut off', async () => {
+    const got = await lookup(() => Promise.resolve({
+      found: true, data: 'data:image/jpeg;base64,AAA',
+      width: 676, height: 676, srcWidth: 1200, srcHeight: 676,
+    }))({ artist: 'Nas', album: 'Illmatic' });
+    expect(got.srcWidth).toBe(1200);
+    expect(got.srcHeight).toBe(676);
+  });
+
+  it('asks before cutting the sides off a cover that is not square', () => {
+    const menu = extract('openCoverArtMenu');
+    expect(menu).toMatch(/srcWidth && found\.srcHeight/);
+    expect(menu).toMatch(/parental advisory/i);
+    // The question has to come before the art is applied, not after.
+    const ask = menu.indexOf('not square');
+    const apply = menu.indexOf('opts.apply(found.data)');
+    expect(ask).toBeGreaterThan(-1);
+    expect(apply).toBeGreaterThan(ask);
+    // Declining must stop it being used, not merely add a second prompt.
+    expect(menu.slice(ask, apply)).toMatch(/searchCoverArtOnWeb\(song\);\s*return;/);
+  });
+
+  it('does not nag about a percent or two of scanning slop', () => {
+    const menu = extract('openCoverArtMenu');
+    const tol = menu.match(/longest \* (0?\.\d+)/);
+    expect(tol, 'the squareness check has no tolerance').toBeTruthy();
+    const t = Number(tol[1]);
+    expect(t).toBeGreaterThan(0);
+    expect(t).toBeLessThanOrEqual(0.05);
   });
 
   it('puts the size in front of the replace decision too', () => {
