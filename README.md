@@ -156,6 +156,10 @@ Art is decoded natively, scaled, and JPEG-compressed before crossing the bridge.
 
 Manual edits live in their own IndexedDB store (`manual_edits`), keyed by content URI with a filename fallback, and are re-applied on top of every fresh MediaStore scan. Edits therefore survive a full rescan and are never clobbered by Android's stale metadata. Deleting a song also deletes its saved edits, so a file later downloaded under the same name does not silently inherit them.
 
+**Song ids last one session**
+
+`genId()` mints ids at scan time and nothing writes them to storage, so an id is a handle on the object graph as it currently stands — not a name for a song. A scan reuses the entry it can match by content URI and then by filename, so those ids survive it; one it cannot match becomes a new object with a new id and the entry it replaced is dropped. `repointAfterScan` therefore moves the queue, the playing song and any preloaded track onto the surviving entries, and a song the scan did not return is kept rather than dropped, since playback is running off it and one missed card is not evidence a file is gone. Anything resolving a song by id passes `songFromRow` a key as well — the song itself where it has it, so that a content URI which has itself gone stale falls through to the filename instead of being the one value that cannot match.
+
 **How songs are grouped into albums**
 
 An album is keyed by its name plus its album artist, with a featured artist stripped. A track credited to two people — "Sheek Louch/Dave East" on an otherwise solo EP — used to key differently from the rest of the record and became a one-song album sitting beside it, which is where most stray one-song albums in a large library come from.

@@ -7,6 +7,32 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.16
+
+Fixes "That song is no longer in the library" appearing about the song that is
+playing at the time.
+
+- **The menu on the Now Playing screen works on the song that is playing.**
+  Opening ⋮ while a track played and choosing Tag editor could answer *"That
+  song is no longer in the library"* — about the song audibly coming out of the
+  speaker. Songs are given a short-lived internal number each time the library
+  is read, and a scan that cannot line a file up with the entry it already has
+  gives that file a new one. Nothing moved the playing song onto the new entry,
+  so the app went looking for it under a number that no longer existed and
+  concluded it was gone. The scan now moves the playing song, the queue and the
+  next track queued up onto the entries it has just rebuilt, and the menu says
+  which song it means in a way that survives the change. A song the scan did
+  not return at all is kept rather than dropped, since it is playing and one
+  missed card is no reason to throw it out of the library
+- **The heart on the Now Playing screen stops failing silently.** It went
+  through the same lookup, so in the same situation tapping it simply did
+  nothing at all — no change, and nothing on screen to say why
+- **The ⋮ menu no longer acts on the wrong song.** Tag editor and Add to
+  playlist read whichever song was playing at the moment you tapped them rather
+  than the one the menu was opened on, so a track change while the menu sat
+  open sent them to the new song. The three "Use as ringtone" entries already
+  guarded against this; now all of them do
+
 ## v1.9.15
 
 A Delete button where you select songs, and the app stops claiming your files

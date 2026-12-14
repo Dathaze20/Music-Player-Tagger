@@ -32,10 +32,57 @@ function _haptic(pattern) {
 function songFromRow(id, key) {
   if (id && songMap[id]) return songMap[id];
   if (!key) return null;
+  // The key may be a single string, as the row markup carries it, or the song
+  // object itself. Given the object both of its stable identifiers are tried,
+  // because a content URI can go stale on its own — MediaStore re-indexes a
+  // file and issues a new one — and a key of "contentUri or else filename"
+  // then picks the one value that cannot match and never reaches the filename
+  // that would have found it.
+  var uri, fn;
+  if (typeof key === 'string') { uri = key; fn = key; }
+  else { uri = key.contentUri || ''; fn = key.fn || ''; }
   for (var i = 0; i < songs.length; i++) {
-    if (songs[i] && (songs[i].contentUri === key || songs[i].fn === key)) return songs[i];
+    var s = songs[i];
+    if (!s) continue;
+    if ((uri && s.contentUri === uri) || (fn && s.fn === fn)) return s;
   }
   return null;
+}
+
+/**
+ * Re-point everything that holds a song object at the entries a scan just left
+ * in place.
+ *
+ * A scan matches each file it finds to the library entry it already has, by
+ * content URI and then by filename, and reuses that object so ids survive. A
+ * file it cannot match becomes a new object with a new id, and the entry it
+ * replaced is dropped from `songs`. Anything still holding the dropped object
+ * — the queue, the song playing right now, a preloaded next track — is then
+ * pointing at something the library no longer contains, and every lookup by
+ * id misses: the favourite heart stops working, and asking for the tag editor
+ * says the song is no longer in the library while it is audibly playing.
+ *
+ * The delete path has always done this. The scan never did.
+ *
+ * A song the scan genuinely did not return is left alone rather than dropped,
+ * because playback is running off it and a scan that missed a card once is not
+ * evidence the file is gone.
+ */
+function repointAfterScan() {
+  var live = Object.create(null);
+  for (var i = 0; i < songs.length; i++) {
+    var s = songs[i];
+    if (!s) continue;
+    if (s.contentUri && !live[s.contentUri]) live[s.contentUri] = s;
+    if (s.fn && !live[s.fn]) live[s.fn] = s;
+  }
+  var again = function(s) {
+    if (!s) return s;
+    return (s.contentUri && live[s.contentUri]) || (s.fn && live[s.fn]) || s;
+  };
+  if (typeof queue !== 'undefined' && queue) queue = queue.map(again);
+  if (typeof currentSong !== 'undefined') currentSong = again(currentSong);
+  if (typeof preloadedSong !== 'undefined' && preloadedSong) preloadedSong = again(preloadedSong);
 }
 
 var _idSeq = 0;
@@ -4968,7 +5015,10 @@ function renderNowPlaying() {
     }
   };
   document.getElementById('npFav').onclick = function() {
-    var s = songMap[currentSong.id];
+    // By id alone this silently did nothing whenever a rescan had replaced the
+    // playing song's entry: no toast, no heart, nothing to say why. The key
+    // finds the song again.
+    var s = songFromRow(currentSong.id, currentSong);
     if (!s) return;
     s.fav = !s.fav; currentSong.fav = s.fav; _countsCache = null; saveLibrary();
     var btn = document.getElementById('npFav');
@@ -5186,10 +5236,17 @@ function openNowPlayingMenu() {
     '<div class="bs-info"><div class="bs-name">' + escHtml(currentSong.title) + '</div>'
     + '<div class="bs-meta">' + escHtml(currentSong.artist) + '</div></div>',
     [
+      // Both of these take menuSong for the reason given above, and the tag
+      // editor gets the stable key as well. An id is good only for the session
+      // that minted it, and not even all of that: a rescan that cannot match a
+      // file to its existing entry builds a new object with a new id and drops
+      // the old one, so the song playing right now can be holding an id that no
+      // longer resolves. Looked up by id alone that reads as "no longer in the
+      // library" — said about a song audibly playing. The key finds it.
       { icon: '&#9998;', label: 'Tag editor',
-        action: function() { openSongEditModal(currentSong.id); } },
+        action: function() { openSongEditModal(menuSong.id, menuSong); } },
       { icon: '&#9835;', label: 'Add to playlist',
-        action: function() { showAddToPlaylistSheet(currentSong); } },
+        action: function() { showAddToPlaylistSheet(menuSong); } },
       { icon: '&#9776;', label: 'Up next \u2014 queue',
         action: function() { openQueuePanel(); } },
       'divider',
@@ -9781,6 +9838,7 @@ function nativeAutoScan() {
       return ex;
     });
 
+    repointAfterScan();
     applyEditsToSongs(); // restore manual edits on top of fresh scan data
     primeRestoredSong();  // urls exist now, so the leftover song can be played
     _libraryPreview = false;   // a full scan is the whole library by definition
