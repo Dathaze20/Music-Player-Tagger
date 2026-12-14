@@ -492,15 +492,29 @@ public class MediaStorePlugin extends Plugin {
                 try { is.close(); } catch (Exception ignored) {}
             }
             if (bmp == null) { call.reject("decode failed"); return; }
+            // Crop to square before scaling. Scaling straight to reqSize x
+            // reqSize stretches anything that is not already square, which is
+            // why a cover that was wider than it was tall came out looking
+            // squeezed upwards and soft rather than simply cropped. Art
+            // embedded by other taggers is not always square either, so this
+            // is not only about covers this app fetched.
             android.graphics.Bitmap scaled;
             try {
-                scaled = android.graphics.Bitmap.createScaledBitmap(bmp, reqSize, reqSize, true);
+                int bw = bmp.getWidth(), bh = bmp.getHeight();
+                android.graphics.Bitmap sq = bmp;
+                if (bw != bh) {
+                    int side = Math.min(bw, bh);
+                    sq = android.graphics.Bitmap.createBitmap(
+                        bmp, (bw - side) / 2, (bh - side) / 2, side, side);
+                    if (sq != bmp) bmp.recycle();
+                }
+                scaled = android.graphics.Bitmap.createScaledBitmap(sq, reqSize, reqSize, true);
+                if (scaled != sq) sq.recycle();
             } catch (OutOfMemoryError oom) {
                 bmp.recycle();
                 call.reject("OOM scaling bitmap");
                 return;
             }
-            if (scaled != bmp) bmp.recycle();
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             int quality = reqSize <= 256 ? 78 : 90;
             scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, baos);
@@ -564,7 +578,7 @@ public class MediaStorePlugin extends Plugin {
     @PluginMethod
     public void fetchImage(PluginCall call) {
         final String url = call.getString("url", "");
-        final int reqSize = Math.max(96, Math.min(1200, call.getInt("size", 600)));
+        final int reqSize = Math.max(96, Math.min(1200, call.getInt("size", 1200)));
         if (url == null || !url.startsWith("https://")) {
             call.reject("Refusing to fetch a non-https URL");
             return;
@@ -628,24 +642,58 @@ public class MediaStorePlugin extends Plugin {
                 if (bytes.length == 0) throw new Exception("it arrived empty");
                 if (!looksLikeImage(bytes, bytes.length)) throw new Exception("that was not an image");
 
+                // Measure before decoding. An uploaded scan can be several
+                // thousand pixels square, and decoding one in full only to
+                // throw most of it away is how this would run a phone out of
+                // memory on the original-file fallback.
+                android.graphics.BitmapFactory.Options bounds =
+                    new android.graphics.BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    throw new Exception("could not read that image");
+                }
+
+                android.graphics.BitmapFactory.Options opts =
+                    new android.graphics.BitmapFactory.Options();
+                opts.inSampleSize = 1;
+                // Halve while the shorter side would still cover what we want,
+                // so the decode never lands below the target and never has to
+                // be scaled back up.
+                int shorter = Math.min(bounds.outWidth, bounds.outHeight);
+                while (shorter / (opts.inSampleSize * 2) >= reqSize) opts.inSampleSize *= 2;
+
                 android.graphics.Bitmap bmp =
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
                 if (bmp == null) throw new Exception("could not read that image");
 
                 int w = bmp.getWidth(), h = bmp.getHeight();
-                android.graphics.Bitmap scaled = bmp;
-                if (w > reqSize || h > reqSize) {
-                    // Keep it square the way the rest of the art is, cropping
-                    // from the middle rather than squashing the picture.
-                    int min = Math.min(w, h);
-                    android.graphics.Bitmap sq = android.graphics.Bitmap.createBitmap(
+                int min = Math.min(w, h);
+
+                // Square it, always. This used to happen only when the picture
+                // was larger than the size asked for, so anything smaller was
+                // stored at whatever shape it arrived in — and a cover wider
+                // than it is tall then gets cropped by the layout instead, at
+                // display time, which is how a found cover ended up with its
+                // own title sliced off the edge. Covers are square; make them
+                // square here, once, the same way a picked file already is.
+                android.graphics.Bitmap sq = bmp;
+                if (w != h) {
+                    sq = android.graphics.Bitmap.createBitmap(
                         bmp, (w - min) / 2, (h - min) / 2, min, min);
                     if (sq != bmp) bmp.recycle();
+                }
+
+                // Scale down to the size asked for, never up. Enlarging a
+                // small scan adds bytes to every file it is written into and
+                // not one pixel of detail.
+                android.graphics.Bitmap scaled = sq;
+                if (min > reqSize) {
                     scaled = android.graphics.Bitmap.createScaledBitmap(sq, reqSize, reqSize, true);
                     if (scaled != sq) sq.recycle();
                 }
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
-                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out);
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out);
                 int outW = scaled.getWidth(), outH = scaled.getHeight();
                 scaled.recycle();
 

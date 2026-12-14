@@ -7,6 +7,33 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.19
+
+Found covers come back sharp and square, the way a picked one always has.
+
+- **Found covers are no longer the worst copy the archive has.** The app asked
+  the Cover Art Archive for a 600-pixel cover. The archive only makes three
+  sizes — 250, 500 and 1200 — and rather than refuse an unknown number it
+  quietly hands back the raw file somebody uploaded instead. That original is
+  routinely *worse* than the thumbnails made from it: for Donell Jones' "My
+  Heart" it is 35 KB against 58 KB for the 1200. Every cover found since the
+  feature shipped came back that way. It now asks for the 1200, and only looks
+  at the original if a record is old enough to have no thumbnails at all
+- **Found covers are square.** The art was only squared when it happened to be
+  larger than the size requested — which, asking for a size that does not
+  exist, it usually was not. Anything smaller was kept at whatever shape it
+  arrived in, and a cover wider than it is tall then got squeezed into a square
+  box at display time, coming out stretched and soft with its own title sliced
+  off the edge. Covers are square now before they are stored, the same way a
+  picture chosen from the phone always has been
+- **Art that is not square is cropped, not stretched.** Reading embedded art
+  for display scaled it straight to a square whatever shape it was, so art
+  written by other taggers was stretched too. It is now cropped from the middle
+- **It tells you how big the cover it found is**, on the replace prompt and
+  afterwards, and offers the web search instead when what it found is too small
+  to be worth keeping. Some records are only in the archive as a poor scan, and
+  that is worth knowing before it replaces one you chose yourself
+
 ## v1.9.18
 
 Fixes the cover art menu not appearing where most people would look for it, and
