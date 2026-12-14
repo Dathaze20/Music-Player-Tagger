@@ -5387,6 +5387,247 @@ var RINGTONE_KINDS = {
 // A ringtone somebody asked for that is waiting on Android's permission switch.
 var _pendingRingtone = null;
 
+// ─── "Hey Google, play … from My Music" ───
+//
+// Android hands over a string of words it thinks it heard and nothing else.
+// There is no id, no field, no indication of whether the words are a song, an
+// artist or an album, and the words themselves have been through speech
+// recognition — which does not know that Stack Bundles is a name, and will
+// cheerfully return "stack bundle", "stackbundles" or "stacked bundles".
+//
+// So the matching has to be forgiving in the ways speech goes wrong and strict
+// in the ways that matter. Playing the wrong song is a small annoyance;
+// playing something random because nothing matched is worse than saying so,
+// which is why there is a floor below which nothing plays.
+
+// Said when someone wants music but does not care which.
+var VOICE_ANY = /^(music|songs?|some music|some songs?|anything|something|shuffle|random|play)$/;
+
+// Words the assistant leaves in that are about the request, not the music.
+// The trailing half has to allow being at the start too: "play from my
+// music" is left as nothing but the source once "play" has gone, and that is
+// a request to shuffle, not a song called "from my music".
+var VOICE_TRIM = /^(play|start|put on|listen to)\s+|(^|\s+)(from|on|in|using|with)\s+(my music|the app|this app)$/g;
+
+function voiceNormalize(s) {
+  return String(s == null ? '' : s)
+    .toLowerCase()
+    // Accents: "Beyoncé" has to match what the recogniser heard as "beyonce".
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/&/g, ' and ')
+    // Keep digits: "2Pac" and "Blink 182" are not the same without them.
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function voiceTokens(s) {
+  var n = voiceNormalize(s);
+  return n ? n.split(' ') : [];
+}
+
+// How well one name answers the words that were heard, 0 to 1.
+function voiceScore(name, query) {
+  var a = voiceNormalize(name), b = voiceNormalize(query);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+
+  var best = 0;
+
+  // One contains the other: "loon" heard for "loon la lean aka young", or the
+  // recogniser padding a short name out. Worth less the more is left over, or
+  // "i" would match every song with an I in the title.
+  if (a.indexOf(b) === 0 || b.indexOf(a) === 0) {
+    best = Math.max(best, 0.9 * (Math.min(a.length, b.length) / Math.max(a.length, b.length)));
+  } else if (a.indexOf(b) >= 0 || b.indexOf(a) >= 0) {
+    best = Math.max(best, 0.75 * (Math.min(a.length, b.length) / Math.max(a.length, b.length)));
+  }
+
+  var at = a.split(' '), bt = b.split(' ');
+  var i;
+
+  // The whole of what was said, in order, at the front of the name. This is
+  // what a feature credit looks like: nobody says "feat. Carl Thomas" out
+  // loud, so "I'll Be There" has to reach "I'll Be There (feat. Carl
+  // Thomas)". Counted in words rather than letters, because a credit is
+  // several words of characters and would otherwise drown the title.
+  if (bt.length <= at.length) {
+    var pre = true;
+    for (i = 0; i < bt.length; i++) if (at[i] !== bt[i]) { pre = false; break; }
+    // The square root keeps a short query off a long name — one word of five
+    // stays under the floor — while a title with a credit on it clears.
+    if (pre) best = Math.max(best, 0.95 * Math.sqrt(bt.length / at.length));
+  }
+
+  // Word overlap, which is what survives a recogniser dropping or adding a
+  // word. Measured against whichever side has more words, so matching two
+  // words of a ten-word title does not read as a good answer.
+  var seen = {};
+  for (i = 0; i < at.length; i++) seen[at[i]] = true;
+  var hit = 0;
+  for (i = 0; i < bt.length; i++) if (seen[bt[i]]) hit++;
+  if (hit) best = Math.max(best, 0.85 * (hit / Math.max(at.length, bt.length)));
+
+  // Spaces heard where there are none and the other way about: "stackbundles"
+  // for "stack bundles", or initials run together — "notorious big" for "The
+  // Notorious B.I.G.", which shares only one whole word with it and would
+  // otherwise score almost nothing.
+  var aj = a.replace(/ /g, ''), bj = b.replace(/ /g, '');
+  if (aj === bj) {
+    best = Math.max(best, 0.95);
+  } else if (aj.indexOf(bj) >= 0 || bj.indexOf(aj) >= 0) {
+    best = Math.max(best, 0.75 * (Math.min(aj.length, bj.length) / Math.max(aj.length, bj.length)));
+  }
+
+  return best;
+}
+
+// Below this, nothing plays and the app says so. Chosen against the kinds of
+// mistake a recogniser actually makes rather than picked from the air: a
+// dropped word out of three still clears it, an unrelated name does not.
+var VOICE_FLOOR = 0.55;
+
+function voiceParse(raw) {
+  var q = String(raw == null ? '' : raw).toLowerCase().trim();
+  // Strip the request words, repeatedly: "play some music from my music".
+  var prev = null;
+  while (prev !== q) { prev = q; q = q.replace(VOICE_TRIM, '').trim(); }
+  q = q.replace(/^some\s+/, '').trim();
+
+  var out = { query: q, title: '', artist: '' };
+  // "X by Y" is the one piece of structure speech reliably carries.
+  var by = q.match(/^(.*?)\s+by\s+(.*)$/);
+  if (by && by[1].trim() && by[2].trim()) {
+    out.title = by[1].trim();
+    out.artist = by[2].trim();
+  }
+  return out;
+}
+
+/**
+ * Work out what was asked for. Returns one of
+ *   { kind: 'shuffle' }
+ *   { kind: 'artist'|'album'|'song', score, name, song, songs }
+ *   null  — nothing close enough
+ *
+ * Separate from the playing so it can be tested against real libraries
+ * without a speaker.
+ */
+function voiceResolve(raw, lib) {
+  var all = lib || songs || [];
+  var p = voiceParse(raw);
+  if (!p.query || VOICE_ANY.test(p.query)) return { kind: 'shuffle' };
+  if (!all.length) return null;
+
+  var best = null;
+  var consider = function(kind, name, score, extra) {
+    if (score < VOICE_FLOOR) return;
+    // Kinds break a tie, they do not win one: someone saying a name alone
+    // usually means the artist, but an exact song title beats a loose
+    // artist match.
+    var rank = { artist: 3, album: 2, song: 1 }[kind];
+    if (!best || score > best.score + 1e-9 ||
+        (Math.abs(score - best.score) < 1e-9 && rank > best.rank)) {
+      best = { kind: kind, name: name, score: score, rank: rank,
+               song: extra && extra.song, songs: extra && extra.songs };
+    }
+  };
+
+  // "X by Y" first: when both halves land, it is far better evidence than
+  // either half alone.
+  if (p.title && p.artist) {
+    var bySong = null, byScore = 0;
+    for (var i = 0; i < all.length; i++) {
+      var ts = voiceScore(all[i].title, p.title);
+      var as = voiceScore(all[i].artist, p.artist);
+      if (ts < 0.5 || as < 0.5) continue;
+      var combined = (ts + as) / 2;
+      if (combined > byScore) { byScore = combined; bySong = all[i]; }
+    }
+    if (bySong) consider('song', bySong.title, Math.min(1, byScore + 0.1), { song: bySong });
+  }
+
+  // Artists and albums are scored once per name, not once per song, or a
+  // prolific artist would out-vote an exact album title by sheer count.
+  var artistBest = {}, albumBest = {};
+  for (var j = 0; j < all.length; j++) {
+    var s = all[j];
+    if (s.artist && artistBest[s.artist] === undefined) {
+      artistBest[s.artist] = voiceScore(s.artist, p.query);
+    }
+    if (s.album && albumBest[s.album] === undefined) {
+      albumBest[s.album] = voiceScore(s.album, p.query);
+    }
+    consider('song', s.title, voiceScore(s.title, p.query), { song: s });
+  }
+  var name;
+  for (name in artistBest) if (Object.prototype.hasOwnProperty.call(artistBest, name)) {
+    consider('artist', name, artistBest[name], null);
+  }
+  for (name in albumBest) if (Object.prototype.hasOwnProperty.call(albumBest, name)) {
+    consider('album', name, albumBest[name], null);
+  }
+
+  if (!best) return null;
+
+  if (best.kind === 'artist') {
+    best.songs = all.filter(function(s) { return s.artist === best.name; });
+  } else if (best.kind === 'album') {
+    best.songs = all.filter(function(s) { return s.album === best.name; });
+  }
+  if ((best.kind === 'artist' || best.kind === 'album') && !best.songs.length) return null;
+  return best;
+}
+
+// Act on it. Kept apart from voiceResolve so that what plays and what was
+// understood can be checked separately.
+function voicePlay(raw) {
+  var hit = voiceResolve(raw, songs);
+
+  if (!hit) {
+    showToast('Could not find "' + String(raw || '').trim() + '" in your library', 4000);
+    return null;
+  }
+
+  if (hit.kind === 'shuffle') {
+    if (!songs.length) { showToast('No music in your library yet', 3000); return null; }
+    var pool = songs.slice();
+    for (var i = pool.length - 1; i > 0; i--) {
+      var k = Math.floor(Math.random() * (i + 1));
+      var t = pool[i]; pool[i] = pool[k]; pool[k] = t;
+    }
+    isShuffled = true;
+    playSong(pool[0], pool);
+    showToast('Shuffling your library', 2500);
+    return hit;
+  }
+
+  if (hit.kind === 'song') {
+    playSong(hit.song, songs);
+    showToast('▶ ' + hit.song.title, 2500);
+    return hit;
+  }
+
+  // An artist or an album: play it from the top, in its own order.
+  playSong(hit.songs[0], hit.songs);
+  showToast('▶ ' + hit.name + ' — ' + hit.songs.length +
+            (hit.songs.length === 1 ? ' song' : ' songs'), 2500);
+  return hit;
+}
+
+// The native side parks the words and tells the page to come and get them,
+// rather than pushing them in. A cold start has no page to push to — the
+// activity is up long before the library has loaded — so the page asks when
+// it is ready, and asking is what clears it. One request, played once.
+function checkPendingVoiceSearch() {
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative() ||
+      !NativeBridge.getPendingVoiceSearch) return;
+  NativeBridge.getPendingVoiceSearch().then(function(res) {
+    if (res && res.query) voicePlay(res.query);
+  }).catch(function() {});
+}
+
+document.addEventListener('mymusicVoiceSearch', function() { checkPendingVoiceSearch(); });
+
 // ─── Ringtone trimmer ───
 //
 // A ringtone is a few seconds of a song, and which few seconds matters more
@@ -11051,6 +11292,12 @@ setTimeout(maybeShowLegacyAppBanner, 2500);
 // screen unless there is something to say.
 setTimeout(autoCheckForUpdates, UPD_FIRST_DELAY_MS);
 
+// A spoken request can be the reason the app is open at all, in which case
+// the words were parked before this page existed. Late enough that the
+// library is loaded, because there is nothing to search until it is, and
+// early enough that it still feels like an answer.
+setTimeout(checkPendingVoiceSearch, 1200);
+
 // Lock screen / notification controls
 initMediaSession();
 
@@ -11095,12 +11342,16 @@ document.addEventListener('visibilitychange', function() {
   // context running silently with no way back.
   resumeAfterInterruption();
   retryPendingRingtone();
+  // A spoken request can arrive while the app is in the background, and the
+  // nudge from the activity can land before the page is listening.
+  checkPendingVoiceSearch();
 });
 
 if (typeof window.Capacitor !== 'undefined') {
   document.addEventListener('resume', function() {
     resumeAfterInterruption();
     retryPendingRingtone();
+    checkPendingVoiceSearch();
   });
 }
 

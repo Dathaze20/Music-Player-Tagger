@@ -423,6 +423,16 @@ var NativeBridge = (function() {
     return plugin.resetRingtone({ type: type });
   }
 
+  // Collect a spoken request the native side parked for us. Resolves
+  // { query, had } — had is false when there was nothing waiting.
+  function getPendingVoiceSearch() {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.getPendingVoiceSearch) {
+      return Promise.resolve({ query: '', had: false });
+    }
+    return plugin.getPendingVoiceSearch();
+  }
+
   // Android's own ringtone picker, including its Default and Silent rows.
   function pickRingtone(type) {
     var plugin = getPlugin('MediaStore');
@@ -485,6 +495,7 @@ var NativeBridge = (function() {
            saveRingtoneClip: saveRingtoneClip,
            resetRingtone: resetRingtone,
            pickRingtone: pickRingtone,
+           getPendingVoiceSearch: getPendingVoiceSearch,
            openWriteSettingsScreen: openWriteSettingsScreen,
            saveToDownloads: saveToDownloads, readClipboard: readClipboard,
            getAppVersion: getAppVersion, openExternal: openExternal,

@@ -1,0 +1,352 @@
+// "Hey Google, play Stack Bundles from My Music."
+//
+// Android hands over a string of words and nothing else: no id, no field, no
+// hint about whether the words name a song, an artist or an album. And the
+// words have been through speech recognition, which does not know that Stack
+// Bundles is a name and will return "stack bundle", "stackbundles" or
+// "stacked bundles" depending on the day.
+//
+// So these tests run the matcher for real against a library shaped like the
+// one it has to work on — rap names, features in brackets, numbers, an
+// apostrophe, an accent — and feed it the kinds of mistake a recogniser
+// actually makes. Matching the exact string is the easy half.
+//
+// The other half is refusing. A player that shrugs and plays something random
+// when it did not understand is worse than one that says it did not, so there
+// is a floor, and these tests pin it from both sides.
+
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SRC  = readFileSync(join(root, 'www', 'app.js'), 'utf8');
+const JAVA = (f) => readFileSync(join(root, 'android', 'app', 'src', 'main', 'java',
+  'io', 'github', 'dathaze20', 'mymusic', f), 'utf8');
+const MANIFEST = readFileSync(join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+
+function extract(name) {
+  const start = SRC.indexOf(`function ${name}(`);
+  if (start < 0) throw new Error(`app.js no longer defines ${name}()`);
+  let depth = 0;
+  for (let i = SRC.indexOf('{', start); i < SRC.length; i++) {
+    if (SRC[i] === '{') depth++;
+    else if (SRC[i] === '}' && --depth === 0) return SRC.slice(start, i + 1);
+  }
+  throw new Error(`could not find the end of ${name}()`);
+}
+
+const grab = (re) => {
+  const m = SRC.match(re);
+  if (!m) throw new Error(`app.js no longer has ${re}`);
+  return m[0];
+};
+
+const api = new Function(`
+  ${grab(/var VOICE_ANY = [^\n]+/)}
+  ${grab(/var VOICE_TRIM = [^\n]+/)}
+  ${grab(/var VOICE_FLOOR = [\d.]+;/)}
+  var songs = [];
+  ${extract('voiceNormalize')}
+  ${extract('voiceTokens')}
+  ${extract('voiceScore')}
+  ${extract('voiceParse')}
+  ${extract('voiceResolve')}
+  return { voiceNormalize, voiceScore, voiceParse, voiceResolve, VOICE_FLOOR };
+`)();
+
+// Shaped like the real thing: features in brackets, a number in a name, an
+// apostrophe, an accent, two artists whose names start the same way.
+let id = 0;
+const song = (title, artist, album) => ({ id: 'id' + (++id), title, artist, album });
+const LIB = [
+  song("I'll Be There (feat. Carl Thomas)", 'Loon', 'Loon'),
+  song('Down For Me', 'Loon', 'Loon'),
+  song('How You Want That', 'Loon', 'Loon'),
+  song('Flood The Block', 'Stack Bundles', 'Rider Music'),
+  song('Nothing But A Hustler', 'Stack Bundles', 'Rider Music'),
+  song('Get Money', 'Stack Bundles', 'Free Agent'),
+  song('Juicy', 'The Notorious B.I.G.', 'Ready To Die'),
+  song('Big Poppa', 'The Notorious B.I.G.', 'Ready To Die'),
+  song('Dear Mama', '2Pac', 'Me Against The World'),
+  song('Hypnotize', 'The Notorious B.I.G.', 'Life After Death'),
+  song('Crazy In Love', 'Beyoncé', 'Dangerously In Love'),
+  song('All The Way Up', 'Fat Joe', 'Plata O Plomo'),
+];
+
+describe('hearing the words', () => {
+  it('strips the request and leaves the music', () => {
+    expect(api.voiceParse('play Stack Bundles from My Music').query).toBe('stack bundles');
+    expect(api.voiceParse('Play Juicy').query).toBe('juicy');
+    expect(api.voiceParse('listen to Dear Mama on My Music').query).toBe('dear mama');
+  });
+
+  it('pulls apart "X by Y", which is the one bit of structure speech carries', () => {
+    const p = api.voiceParse('play Juicy by Notorious BIG');
+    expect(p.title).toBe('juicy');
+    expect(p.artist).toBe('notorious big');
+  });
+
+  it('does not split a title that merely contains the word by', () => {
+    // There is no artist half here worth having, but the song still has to
+    // be findable, so the whole query is kept alongside any split.
+    expect(api.voiceParse('play stand by me').query).toBe('stand by me');
+  });
+
+  it('flattens accents, because the recogniser does not type them', () => {
+    expect(api.voiceNormalize('Beyoncé')).toBe('beyonce');
+  });
+
+  it('keeps digits, which are part of a name and not noise', () => {
+    expect(api.voiceNormalize('2Pac')).toBe('2pac');
+    expect(api.voiceNormalize('Blink-182')).toBe('blink 182');
+  });
+
+  it('reads an ampersand as the word, which is how it is said', () => {
+    expect(api.voiceNormalize('Salt & Pepa')).toBe('salt and pepa');
+  });
+
+  it('drops the punctuation speech never produces', () => {
+    expect(api.voiceNormalize("I'll Be There (feat. Carl Thomas)")).toBe('i ll be there feat carl thomas');
+    expect(api.voiceNormalize('The Notorious B.I.G.')).toBe('the notorious b i g');
+  });
+});
+
+describe('finding the right thing', () => {
+  const resolve = (q) => api.voiceResolve(q, LIB);
+
+  it('finds an artist said exactly', () => {
+    const r = resolve('play Stack Bundles from My Music');
+    expect(r.kind).toBe('artist');
+    expect(r.name).toBe('Stack Bundles');
+    expect(r.songs).toHaveLength(3);
+  });
+
+  it('finds an artist the recogniser ran together', () => {
+    expect(resolve('play stackbundles').name).toBe('Stack Bundles');
+  });
+
+  it('finds an artist the recogniser left a word off', () => {
+    const r = resolve('play stack bundle');
+    expect(r.kind).toBe('artist');
+    expect(r.name).toBe('Stack Bundles');
+  });
+
+  it('finds a song by its title', () => {
+    const r = resolve('play Flood The Block');
+    expect(r.kind).toBe('song');
+    expect(r.song.title).toBe('Flood The Block');
+  });
+
+  it('finds a song whose title has a feature credit stuck on it', () => {
+    // Nobody says "feat. Carl Thomas" out loud.
+    const r = resolve("play I'll Be There");
+    expect(r.kind).toBe('song');
+    expect(r.song.title).toMatch(/I'll Be There/);
+  });
+
+  it('uses both halves of "X by Y" when both land', () => {
+    const r = resolve('play Hypnotize by Notorious BIG');
+    expect(r.kind).toBe('song');
+    expect(r.song.title).toBe('Hypnotize');
+  });
+
+  it('picks the right artist when two songs share a title word', () => {
+    const r = resolve('play Dear Mama by 2Pac');
+    expect(r.song.artist).toBe('2Pac');
+  });
+
+  it('finds an album', () => {
+    const r = resolve('play Ready To Die');
+    expect(r.kind).toBe('album');
+    expect(r.songs).toHaveLength(2);
+  });
+
+  it('finds an accented name said plainly', () => {
+    const r = resolve('play beyonce');
+    expect(r.kind).toBe('artist');
+    expect(r.name).toBe('Beyoncé');
+  });
+
+  it('finds a name with a digit in it', () => {
+    expect(resolve('play 2pac').name).toBe('2Pac');
+  });
+
+  it('prefers the artist when a name is both artist and album', () => {
+    // "Loon" is both. Someone saying a name alone usually means the artist,
+    // and the artist is the larger answer, so a tie goes that way.
+    const r = resolve('play Loon');
+    expect(r.kind).toBe('artist');
+    expect(r.songs).toHaveLength(3);
+  });
+
+  it('lets an exact song title beat a loose artist match', () => {
+    const r = resolve('play Get Money');
+    expect(r.kind).toBe('song');
+    expect(r.song.title).toBe('Get Money');
+  });
+
+  it('does not let a prolific artist out-vote an exact album title', () => {
+    // Scored once per name rather than once per song, or three Loon tracks
+    // would outweigh one exact album.
+    const r = resolve('play Free Agent');
+    expect(r.kind).toBe('album');
+    expect(r.name).toBe('Free Agent');
+  });
+});
+
+describe('knowing when it did not understand', () => {
+  const resolve = (q) => api.voiceResolve(q, LIB);
+
+  it('refuses a name that is not in the library', () => {
+    expect(resolve('play Taylor Swift')).toBeNull();
+    expect(resolve('play the weather forecast')).toBeNull();
+  });
+
+  it('refuses a single common word rather than playing the first hit', () => {
+    // "the" appears in half these titles. Matching on it would be noise.
+    expect(resolve('play the')).toBeNull();
+    expect(resolve('play a')).toBeNull();
+  });
+
+  it('does not stretch to a name that merely starts the same', () => {
+    expect(resolve('play stack overflow')).toBeNull();
+  });
+
+  it('shuffles when no name was said at all', () => {
+    for (const q of ['play music', 'play some music', 'play songs', 'shuffle', 'play something', '']) {
+      expect(api.voiceResolve(q, LIB).kind).toBe('shuffle');
+    }
+  });
+
+  it('shuffles rather than failing when the query is only the request words', () => {
+    expect(api.voiceResolve('play', LIB).kind).toBe('shuffle');
+    expect(api.voiceResolve('play from my music', LIB).kind).toBe('shuffle');
+  });
+
+  it('returns nothing rather than throwing on an empty library', () => {
+    expect(api.voiceResolve('play Loon', [])).toBeNull();
+  });
+
+  it('survives songs with missing fields', () => {
+    const ragged = [{ id: 'x', title: 'No Artist Here' }, { id: 'y', artist: 'Ghost' }];
+    expect(() => api.voiceResolve('play ghost', ragged)).not.toThrow();
+    expect(api.voiceResolve('play ghost', ragged).name).toBe('Ghost');
+  });
+
+  it('has a floor that is actually consulted', () => {
+    expect(api.VOICE_FLOOR).toBeGreaterThan(0.4);
+    expect(api.VOICE_FLOOR).toBeLessThan(0.8);
+    expect(extract('voiceResolve')).toMatch(/score < VOICE_FLOOR/);
+  });
+});
+
+describe('scoring behaves', () => {
+  it('is 1 for the same words and 0 for nothing', () => {
+    expect(api.voiceScore('Loon', 'loon')).toBe(1);
+    expect(api.voiceScore('', 'loon')).toBe(0);
+    expect(api.voiceScore('Loon', '')).toBe(0);
+  });
+
+  it('never exceeds 1, however many ways a name matches', () => {
+    for (const [a, b] of [['Stack Bundles', 'stack bundles'], ['Loon', 'loon loon'],
+                          ['Get Money', 'get money get money']]) {
+      expect(api.voiceScore(a, b)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('scores a longer stretch of a name higher than a shorter one', () => {
+    expect(api.voiceScore('Stack Bundles', 'stack bundle'))
+      .toBeGreaterThan(api.voiceScore('Stack Bundles', 'stack'));
+  });
+
+  it('does not reward one word out of many', () => {
+    expect(api.voiceScore("I'll Be There (feat. Carl Thomas)", 'there')).toBeLessThan(api.VOICE_FLOOR);
+  });
+});
+
+describe('the native side', () => {
+  it('publishes the service Assistant and Android Auto look for', () => {
+    expect(MANIFEST).toMatch(/android:name="\.MusicBrowserService"/);
+    expect(MANIFEST).toMatch(/android\.media\.browse\.MediaBrowserService/);
+  });
+
+  it('is exported, or nothing could connect to it', () => {
+    const svc = MANIFEST.slice(MANIFEST.indexOf('.MusicBrowserService'));
+    expect(svc.slice(0, 200)).toMatch(/android:exported="true"/);
+  });
+
+  it('also takes the plain spoken-play intent, which is the simpler route', () => {
+    expect(MANIFEST).toMatch(/android\.media\.action\.MEDIA_PLAY_FROM_SEARCH/);
+  });
+
+  it('answers a browse request instead of hanging', () => {
+    // A caller that connects and gets no reply waits for a timeout.
+    expect(JAVA('MusicBrowserService.java')).toMatch(/result\.sendResult\(new ArrayList/);
+  });
+
+  it('does not activate a second session that would fight for headset buttons', () => {
+    expect(JAVA('MusicBrowserService.java')).not.toMatch(/setActive\(true\)/);
+  });
+
+  it('releases its session rather than leaking it', () => {
+    expect(JAVA('MusicBrowserService.java')).toMatch(/session\.release\(\)/);
+  });
+
+  it('opens the app, because playback lives in the WebView', () => {
+    const svc = JAVA('MusicBrowserService.java');
+    expect(svc).toMatch(/onPlayFromSearch[\s\S]{0,200}VoiceSearch\.openAppWith/);
+  });
+
+  it('treats a nameless "play" as a request, not as nothing', () => {
+    expect(JAVA('MusicBrowserService.java')).toMatch(/onPlay\(\)[\s\S]{0,200}openAppWith\(getApplicationContext\(\), ""\)/);
+  });
+
+  it('parks the words instead of pushing them at a page that may not exist', () => {
+    const act = JAVA('MainActivity.java');
+    expect(act).toMatch(/VoiceSearch\.park\(query\)/);
+    expect(act).toMatch(/mymusicVoiceSearch/);
+    // and the nudge carries no payload, so a page that missed it loses nothing
+    expect(act).not.toMatch(/evaluateJavascript\([^)]*\+\s*query/);
+  });
+
+  it('handles a request that arrives while the app is already open', () => {
+    expect(JAVA('MainActivity.java')).toMatch(/onNewIntent[\s\S]{0,400}handleVoiceIntent\(intent\)/);
+  });
+
+  it('moves the activity on to the new intent, which the bridge also reads', () => {
+    expect(JAVA('MainActivity.java')).toMatch(/setIntent\(intent\)/);
+  });
+
+  it('hands the words over exactly once', () => {
+    const vs = JAVA('VoiceSearch.java');
+    expect(vs).toMatch(/String q = pending;\s*pending = null;/);
+  });
+
+  it('falls back to the parts when the whole query is empty', () => {
+    const vs = JAVA('VoiceSearch.java');
+    expect(vs).toMatch(/EXTRA_MEDIA_TITLE/);
+    expect(vs).toMatch(/EXTRA_MEDIA_ARTIST/);
+    expect(vs).toMatch(/title \+ " by " \+ artist/);
+  });
+
+  it('is reachable from the page', () => {
+    const bridge = readFileSync(join(root, 'www', 'native-bridge.js'), 'utf8');
+    expect(bridge).toMatch(/getPendingVoiceSearch: getPendingVoiceSearch/);
+    // and resolves empty rather than rejecting on a build that has no such
+    // method, so the startup check cannot throw on an older plugin
+    expect(bridge).toMatch(/Promise\.resolve\(\{ query: '', had: false \}\)/);
+  });
+
+  it('is collected on startup and on resume, not only when nudged', () => {
+    expect(SRC).toMatch(/setTimeout\(checkPendingVoiceSearch/);
+    expect(SRC).toMatch(/document\.addEventListener\('mymusicVoiceSearch'/);
+    const resume = SRC.slice(SRC.indexOf("document.addEventListener('resume'"));
+    expect(resume.slice(0, 300)).toMatch(/checkPendingVoiceSearch\(\)/);
+  });
+
+  it('plays nothing when there was nothing parked', () => {
+    expect(extract('checkPendingVoiceSearch')).toMatch(/if \(res && res\.query\) voicePlay/);
+  });
+});
