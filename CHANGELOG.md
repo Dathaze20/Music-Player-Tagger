@@ -9,8 +9,9 @@ the commit subjects since the previous tag.
 
 ## v1.9.17
 
-One "Allow" for a whole album instead of one per song, and two new ways to get
-a cover without leaving the tag editor.
+One "Allow" for a whole album instead of one per song, two new ways to get a
+cover without leaving the tag editor, and the end of being told the song that
+is playing is not in your library.
 
 - **Saving an album asks Android once, not once per song.** Changing the artist
   on a 22-track album meant 22 "Allow" taps, one after another, for something
@@ -34,12 +35,6 @@ a cover without leaving the tag editor.
   is about to do. Picking a file yourself still replaces it straight away,
   because that is an explicit choice about that one song. Cover art is kept
   out of AI Fill entirely, so nothing about tagging has changed
-
-## v1.9.16
-
-Fixes "That song is no longer in the library" appearing about the song that is
-playing at the time.
-
 - **The menu on the Now Playing screen works on the song that is playing.**
   Opening ⋮ while a track played and choosing Tag editor could answer *"That
   song is no longer in the library"* — about the song audibly coming out of the
