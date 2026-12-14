@@ -423,6 +423,25 @@ function cleanupArtistVS() {
   _vsArtistLetterIdx = null;
 }
 
+// Which window one of these lists should draw first.
+//
+// They all used to start at row 0 whatever the container was doing. Switching
+// tabs does not reset the scroll position, so a new list rendered into a
+// container still carrying the offset of the tab before it drew its first rows
+// thousands of pixels above the view — and nothing redrew until something
+// scrolled, because only a scroll event asks for a new window. On a library
+// big enough for that offset to be real the screen simply sat blank, and the
+// way out was to switch away and come back.
+//
+// The resize handlers already worked the window out from the live offset. This
+// is the same sum, done once more at the start.
+function _vsFirstStart(outerId, rowH) {
+  var main = document.getElementById('mainContent');
+  var outer = document.getElementById(outerId);
+  if (!main || !outer || !rowH) return 0;
+  return Math.max(0, Math.floor((main.scrollTop - outer.offsetTop) / rowH) - VS_BUFFER);
+}
+
 function initVirtualScroll(vsRows, sorted) {
   _vsData = sorted;
   _vsRenderedStart = -9999;
@@ -437,7 +456,8 @@ function initVirtualScroll(vsRows, sorted) {
     renderVsWindow(newStart);
   };
   main.addEventListener('scroll', _vsScrollFn, { passive: true });
-  renderVsWindow(0);
+  _vsRenderedStart = _vsFirstStart('vsOuter', VS_ROW_H);
+  renderVsWindow(_vsRenderedStart);
 }
 
 function renderVsWindow(start) {
@@ -487,7 +507,8 @@ function initArtistVS(container, artists) {
     renderArtistVsWindow(newStart);
   };
   main.addEventListener('scroll', _vsArtistScrollFn, { passive: true });
-  renderArtistVsWindow(0);
+  _vsArtistStart = _vsFirstStart('vsArtistOuter', VS_ARTIST_ROW_H);
+  renderArtistVsWindow(_vsArtistStart);
 }
 
 function renderArtistVsWindow(start) {
@@ -3743,7 +3764,8 @@ function initAlbumGrid(albums) {
   };
   window.addEventListener('resize', _agResizeFn);
 
-  renderAgWindow(0);
+  _agRenderedStart = _vsFirstStart('agOuter', _agRowH);
+  renderAgWindow(_agRenderedStart);
 
   if (albumSortMode !== 'year' && albumSortMode !== 'songs') {
     var letters = [];
@@ -8789,6 +8811,11 @@ document.querySelectorAll('.tabs button').forEach(function(btn) {
     saveUIState();  // save immediately before render so Android kill can't lose it
     document.querySelectorAll('.tabs button').forEach(function(b) { b.classList.remove('active'); });
     btn.classList.add('active');
+    // A different tab is a different list, so it starts at its own top rather
+    // than halfway down wherever the last one happened to be. Before the
+    // render, so the list draws the window it is actually going to show.
+    var _mc = document.getElementById('mainContent');
+    if (_mc) _mc.scrollTop = 0;
     render();
   };
 });

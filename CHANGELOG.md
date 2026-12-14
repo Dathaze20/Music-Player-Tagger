@@ -7,6 +7,20 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.25
+
+A tab you switch to shows its list straight away, instead of a blank screen.
+
+- **Switching tabs on a big library could land you on an empty screen.** Songs,
+  Artists and Albums each draw only the handful of rows you can see, placed
+  inside a tall empty box. Each of them drew that first handful at the very top
+  of the list whatever the screen was doing — and switching tabs did not move
+  the screen. So on a library big enough to scroll a long way, the new tab put
+  its rows thousands of pixels above where you were looking and nothing redrew
+  until you scrolled. The list was never slow; it was drawn out of sight. Each
+  list now works out where the screen actually is before it draws, and
+  switching tabs starts the new list at its own top.
+
 ## v1.9.24
 
 One update brings you current, instead of two.
