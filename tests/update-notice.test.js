@@ -446,3 +446,43 @@ describe('the nudge holds still for reduced motion', () => {
     expect(mine[0]).toMatch(/animation: none/);
   });
 });
+
+// ─── One update, not two ───
+//
+// A launch shows the remembered answer first so the app works offline, then
+// asks GitHub. If the remembered answer has been overtaken, the notice that is
+// already on screen names the old version and holds it in its own closure —
+// so tapping it installs that one, and you update a second time to come
+// current. "One is already up" is the wrong reason to leave it alone.
+describe('the notice catches up to the newest release', () => {
+  const nudge = () => extract('maybeShowUpdateBanner');
+
+  it('replaces a notice that names a version other than the one on offer', () => {
+    const fn = nudge();
+    expect(fn).toMatch(/getAttribute\('data-tag'\) === info\.tag/);
+    expect(fn).toMatch(/up\.remove\(\)/);
+  });
+
+  it('records which version each notice is for', () => {
+    expect(nudge()).toMatch(/setAttribute\('data-tag', info\.tag\)/);
+  });
+
+  it('does not rebuild one that is already correct', () => {
+    // The early return has to survive, or the notice is torn down and put back
+    // on every pass and the five seconds never run out.
+    const fn = nudge();
+    const at = fn.indexOf("getAttribute('data-tag') === info.tag");
+    expect(fn.slice(at, at + 90)).toMatch(/return;/);
+  });
+
+  it('takes the notice down when the live answer offers nothing', () => {
+    const fn = extract('_updApply');
+    expect(fn).toMatch(/_updHideNudge\(document\.getElementById\('updNudge'\)\)/);
+    // Only in the "nothing to offer" branch, not after one has just gone up.
+    expect(fn.indexOf('_updHideNudge')).toBeLessThan(fn.indexOf('_updAvailable = info'));
+  });
+
+  it('survives being handed nothing', () => {
+    expect(extract('_updHideNudge')).toMatch(/if \(!n \|\|/);
+  });
+});
