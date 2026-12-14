@@ -211,3 +211,238 @@ describe('cached release notes survive the trip', () => {
     expect(api._updNotes(null)).toBe('');
   });
 });
+
+// ─── The once-a-day window ───
+//
+// The quiet check asks GitHub at most once a day, and that window is the one
+// thing standing between "there is an update" and the user being told. It was
+// keyed on time alone, which reads as "I already looked today" — but what it
+// actually means is "nothing was newer than THIS build when I looked", and
+// installing an update throws the build it was measured against away.
+//
+// The symptom was a silent app on exactly the launches that matter: someone
+// who installs a release and opens the app again gets nothing until the day is
+// up, while the Check for Updates button, which has no window, finds it every
+// time. These pin the window to the build it was taken on.
+function windowHarness() {
+  const store = new Map();
+  const ctx = new Function(`
+    var localStorage = arguments[0];
+    var _appVersion = null;
+    ${SRC.match(/var UPD_CHECK_EVERY_MS\s*=.*?;/)[0]}
+    ${SRC.match(/var UPD_K_CHECKED = .*;/)[0]}
+    ${extract('_updRead')}
+    ${extract('_updWrite')}
+    ${extract('_updStamp')}
+    ${extract('_updCheckedRecently')}
+    return {
+      stamp: _updStamp,
+      fresh: _updCheckedRecently,
+      setVersion: function (c) { _appVersion = c === null ? null : { versionCode: c }; },
+      raw: function () { return _updRead(UPD_K_CHECKED); },
+      key: UPD_K_CHECKED,
+      WINDOW: UPD_CHECK_EVERY_MS
+    };
+  `)({
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k)
+  });
+  ctx.store = store;
+  return ctx;
+}
+
+describe('the once-a-day window belongs to one build', () => {
+  it('is a full day long, not something shorter by accident', () => {
+    expect(windowHarness().WINDOW).toBe(DAY);
+  });
+
+  it('holds for the rest of the day on the build it was taken on', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.stamp();
+    expect(h.fresh()).toBe(true);
+  });
+
+  it('lapses once the day is up', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.store.set(h.key, JSON.stringify({ at: Date.now() - DAY - 1000, code: 10922 }));
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('is void after an update, however recently it was taken', () => {
+    const h = windowHarness();
+    h.setVersion(10921);
+    h.stamp();                 // checked a moment ago, on the old build
+    expect(h.fresh()).toBe(true);
+    h.setVersion(10922);       // the update is now installed
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('is void on a downgrade too, not only on a newer build', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.stamp();
+    h.setVersion(10921);
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('records which build it was taken on, not just when', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.stamp();
+    const rec = h.raw();
+    expect(rec.code).toBe(10922);
+    expect(typeof rec.at).toBe('number');
+  });
+
+  it('treats a stamp left by an older build of the app as stale', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.store.set(h.key, JSON.stringify(Date.now()));   // the old bare-timestamp form
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('does not go blind forever when the clock is pushed backwards', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.store.set(h.key, JSON.stringify({ at: Date.now() + 5 * DAY, code: 10922 }));
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('checks when nothing has ever been recorded', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('survives junk in storage rather than throwing on launch', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    for (const junk of ['not json', '[]', 'null', '{"at":"soon","code":10922}']) {
+      h.store.set(h.key, junk);
+      expect(h.fresh()).toBe(false);
+    }
+  });
+
+  it('does not claim freshness before the installed version is known', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.stamp();
+    h.setVersion(null);        // bridge has not answered yet
+    expect(h.fresh()).toBe(false);
+  });
+});
+
+describe('every site that records a check records the build with it', () => {
+  it('leaves no bare Date.now() stamp behind in app.js', () => {
+    expect(SRC).not.toMatch(/_updWrite\(\s*UPD_K_CHECKED\s*,\s*Date\.now\(\)\s*\)/);
+  });
+
+  it('writes the stamp through the one helper, from the button and the quiet check', () => {
+    const calls = SRC.match(/(?<!function )_updStamp\(\)/g) || [];
+    expect(calls.length).toBe(3);   // "latest", "update found", quiet check
+  });
+
+  it('reads the window through the helper, not by comparing the raw value', () => {
+    expect(extract('autoCheckForUpdates')).toContain('_updCheckedRecently()');
+  });
+});
+
+// ─── The nudge, and the dot that outlives it ───
+//
+// What the notice looks like is a product decision, but two parts of it are
+// load-bearing and easy to break by accident: the nudge has to take itself
+// away, and the dot on the menu button has to stay after it does. Lose the
+// first and it is a strip again; lose the second and the news leaves with the
+// nudge, which is the whole reason the strip used to sit there.
+const CSS = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '..', 'www', 'style.css'),
+  'utf8'
+);
+
+describe('the nudge says it once and goes', () => {
+  const nudge = () => extract('maybeShowUpdateBanner');
+
+  it('takes itself away without being asked', () => {
+    expect(nudge()).toMatch(/setTimeout\(function\(\)\s*\{\s*_updHideNudge\(n\);\s*\},\s*UPD_NUDGE_MS\)/);
+  });
+
+  it('stays long enough to read and not long enough to annoy', () => {
+    const ms = Number(SRC.match(/var UPD_NUDGE_MS\s*=\s*(\d+)/)[1]);
+    expect(ms).toBeGreaterThanOrEqual(3000);
+    expect(ms).toBeLessThanOrEqual(6000);
+  });
+
+  it('opens the update dialog when tapped, and only then', () => {
+    const fn = nudge();
+    expect(fn).toMatch(/n\.onclick = open/);
+    expect(fn).toMatch(/_promptUpdate\(/);
+    // Nothing may start a download on its own; the dialog's own button does.
+    expect(fn).not.toMatch(/downloadApk|startDownload/);
+  });
+
+  it('cancels the fade when it is tapped, so it cannot vanish mid-press', () => {
+    expect(nudge()).toMatch(/clearTimeout\(hide\)/);
+  });
+
+  it('can be reached from a keyboard as well as a thumb', () => {
+    const fn = nudge();
+    expect(fn).toMatch(/tabindex/);
+    expect(fn).toMatch(/onkeydown/);
+  });
+
+  it('does not put a second one up over the first', () => {
+    expect(nudge()).toMatch(/getElementById\('updNudge'\)/);
+  });
+
+  it('still honours a "Later" left by an earlier build', () => {
+    expect(nudge()).toMatch(/_updSnoozedFor\(info\.tag\)/);
+  });
+
+  it('escapes the version it prints rather than trusting the tag', () => {
+    expect(nudge()).toMatch(/escHtml\(info\.tag\)/);
+  });
+
+  it('no longer builds the wide bottom strip', () => {
+    expect(nudge()).not.toMatch(/battery-banner/);
+  });
+});
+
+describe('the dot on the menu button carries the news', () => {
+  it('goes up and comes down with the drawer row', () => {
+    const fn = extract('_updMarkDrawer');
+    expect(fn).toMatch(/_updMarkMenu\(!!info\)/);
+  });
+
+  it('is set before the drawer row is given up on', () => {
+    // The drawer's row can be absent; the menu button is always there, and the
+    // dot is the part that has to be right.
+    const fn = extract('_updMarkDrawer');
+    expect(fn.indexOf('_updMarkMenu')).toBeLessThan(fn.indexOf('if (!btn || !label) return;'));
+  });
+
+  it('marks the real menu button', () => {
+    expect(extract('_updMarkMenu')).toMatch(/getElementById\('menuBtn'\)/);
+  });
+
+  it('is drawn, and is a dot rather than a word', () => {
+    expect(CSS).toMatch(/#menuBtn\.has-update::after/);
+    const dot = CSS.slice(CSS.indexOf('#menuBtn.has-update::after'));
+    expect(dot.slice(0, dot.indexOf('\n}'))).toMatch(/border-radius: 50%/);
+  });
+
+  it('is still shown while the nudge is gone, because nothing removes it', () => {
+    expect(extract('_updHideNudge')).not.toMatch(/has-update|_updMarkMenu/);
+  });
+});
+
+describe('the nudge holds still for reduced motion', () => {
+  it('has a block of its own that turns the animation off', () => {
+    const blocks = CSS.split('prefers-reduced-motion').slice(1);
+    const mine = blocks.filter((b) => b.slice(0, b.indexOf('\n}')).includes('.upd-nudge'));
+    expect(mine.length).toBe(1);
+    expect(mine[0]).toMatch(/animation: none/);
+  });
+});

@@ -9559,7 +9559,7 @@ function checkForUpdates() {
       // reason to ask GitHub again today. Only here: "newest has no APK yet"
       // below is a state that can change within the hour, so that one is left
       // unrecorded on purpose and tried again next launch.
-      _updWrite(UPD_K_CHECKED, Date.now());
+      _updStamp();
       _updAvailable = null;
       try { localStorage.removeItem(UPD_K_FOUND); } catch (e) {}
       _updMarkDrawer(null);
@@ -9574,7 +9574,7 @@ function checkForUpdates() {
     reset('Update to ' + best.rel.tag_name);
     // Pressing the button is itself a check, so record it and remember what it
     // found: the automatic one has no reason to ask again today.
-    _updWrite(UPD_K_CHECKED, Date.now());
+    _updStamp();
     var found = _updSummarise(best, ahead);
     _updWrite(UPD_K_FOUND, found);
     _updAvailable = found;
@@ -9603,6 +9603,7 @@ function checkForUpdates() {
 var UPD_CHECK_EVERY_MS  = 24 * 60 * 60 * 1000;  // at most one request a day
 var UPD_SNOOZE_MS       = 24 * 60 * 60 * 1000;  // "Later" means later, not never
 var UPD_FIRST_DELAY_MS  = 6000;                 // well clear of the launch
+var UPD_NUDGE_MS        = 5000;                 // long enough to read twice
 var UPD_NOTES_MARKER = '## In this version';
 var UPD_NOTES_MAX = 8000;       // generous; the dialog renders far less
 var UPD_K_CHECKED = 'muzio_upd_checked';
@@ -9611,6 +9612,35 @@ var UPD_K_SNOOZED = 'muzio_upd_snoozed';
 
 var _updRan = false;        // one automatic check per launch
 var _updAvailable = null;   // the release to offer, once known
+
+// "Checked today" is a claim about one build: nothing newer than THIS was out
+// as of then. Installing an update throws the claim away with the build it was
+// measured against, so the stamp carries the version it was taken on and a
+// different version voids it.
+//
+// Recording only the time was wrong in a way that hid itself: after installing
+// an update the app went blind for the rest of the day, and that is exactly the
+// launch where the next release is most likely to be waiting. Someone updating
+// on the day of a release would open the app again and again and be told
+// nothing, while the button — which never had a window — found it every time.
+function _updStamp() {
+  _updWrite(UPD_K_CHECKED, {
+    at: Date.now(),
+    code: _appVersion ? _appVersion.versionCode : null
+  });
+}
+function _updCheckedRecently() {
+  var rec = _updRead(UPD_K_CHECKED);
+  if (!rec || !_appVersion) return false;
+  // Stamps written before this were a bare number with no version attached.
+  // One extra check clears them for good, so they count as stale.
+  if (typeof rec !== 'object' || typeof rec.at !== 'number') return false;
+  if (rec.code !== _appVersion.versionCode) return false;
+  var age = Date.now() - rec.at;
+  // A clock pushed backwards would otherwise leave a stamp sitting in the
+  // future, which no amount of waiting makes stale.
+  return age >= 0 && age < UPD_CHECK_EVERY_MS;
+}
 
 function _updRead(key) {
   try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch (e) { return null; }
@@ -9653,6 +9683,9 @@ function _updSummarise(best, ahead) {
 // The drawer keeps saying so after the strip is dismissed, so a "Later" is not
 // the last anyone hears of it.
 function _updMarkDrawer(info) {
+  // Before the early return below: the dot on the menu button does not depend
+  // on the drawer's row existing, and it is the part that has to be right.
+  _updMarkMenu(!!info);
   var btn = document.getElementById('checkUpdateBtn');
   var label = document.getElementById('checkUpdateLabel');
   if (!btn || !label) return;
@@ -9669,53 +9702,54 @@ function _updSnoozedFor(tag) {
   return updSnoozeActive(_updRead(UPD_K_SNOOZED), tag, Date.now(), UPD_SNOOZE_MS);
 }
 
-var _updWaitingForSlot = false;
-
-// Watch for the strip that is in the way to be taken down, then try again.
-// Cheap while idle, and it lets go the moment it has done its job.
-function _updWaitForBannerSlot() {
-  // Reached through window, which is both how the rest of the browser globals
-  // that are not declared to the linter are reached here, and a guard in its
-  // own right on anything old enough not to have it.
-  if (_updWaitingForSlot || !window.MutationObserver) return;
-  if (!document.body) return;
-  _updWaitingForSlot = true;
-  var obs = new window.MutationObserver(function() {
-    if (document.querySelector('.battery-banner')) return;   // still occupied
-    obs.disconnect();
-    _updWaitingForSlot = false;
-    maybeShowUpdateBanner();
-  });
-  obs.observe(document.body, { childList: true });
+// The dot on the menu button. This is the part that stays: the nudge says it
+// once and goes, and without this the news would go with it.
+function _updMarkMenu(on) {
+  var m = document.getElementById('menuBtn');
+  if (m) m.classList.toggle('has-update', !!on);
 }
 
+function _updHideNudge(n) {
+  if (!n || n.classList.contains('is-going')) return;
+  n.classList.add('is-going');
+  setTimeout(function() { if (n.parentNode) n.remove(); }, 260);
+}
+
+// A wide strip across the bottom that sits there until it is dealt with reads
+// as a demand, and it is the wrong shape for what is actually being said. The
+// news is small: there is a newer version, and it lives in the menu. So say it
+// once, point at where it lives, and get out of the way after a few seconds —
+// what is left behind is a dot on the menu button, which costs nobody anything
+// and is still there tomorrow.
+//
+// Tapping it opens the same dialog the menu does, so noticing it and acting on
+// it is one press, and nothing downloads without the press after that.
 function maybeShowUpdateBanner() {
   var info = _updAvailable;
   if (!info) return;
-  if (document.getElementById('updBanner')) return;       // already up
-  if (_updSnoozedFor(info.tag)) return;                   // asked to wait
-  // One strip at a time — but nothing used to look again once the other went,
-  // so the notice sat out the whole session. Worse, the legacy-app strip is
-  // rebuilt on every launch until it is dealt with, so for anyone still
-  // carrying the old copy that was every session. Wait for the slot instead.
-  if (document.querySelector('.battery-banner')) { _updWaitForBannerSlot(); return; }
+  if (document.getElementById('updNudge')) return;         // already up
+  if (_updSnoozedFor(info.tag)) return;                    // asked to wait
+  if (!document.body) return;
 
   var mb = info.apkSize ? (info.apkSize / 1048576).toFixed(1) + ' MB' : '';
-  var b = document.createElement('div');
-  b.className = 'battery-banner';   // the app's own strip, so it looks like the rest
-  b.id = 'updBanner';
-  b.innerHTML = '<div class="battery-banner-text">'
-    + '<div class="battery-banner-title">&#8635; ' + escHtml(info.tag) + ' is available</div>'
-    + '<div class="battery-banner-sub">You have v' + escHtml(_appVersion ? _appVersion.versionName : '?')
-    +   (mb ? ' &bull; ' + escHtml(mb) : '') + '. Installs over this one; nothing is lost.</div>'
-    + '</div>'
-    + '<button class="battery-banner-fix">Update Now</button>'
-    + '<button class="battery-banner-dismiss" aria-label="Later">&#10005;</button>';
-  document.body.appendChild(b);
+  var n = document.createElement('div');
+  n.className = 'upd-nudge';
+  n.id = 'updNudge';
+  n.setAttribute('role', 'button');
+  n.setAttribute('tabindex', '0');
+  n.innerHTML = '<span class="upd-nudge-icon">&#8635;</span>'
+    + '<span class="upd-nudge-text">'
+    +   '<span class="upd-nudge-title">' + escHtml(info.tag) + ' is available</span>'
+    +   '<span class="upd-nudge-sub">Tap to update'
+    +     (mb ? ' &bull; ' + escHtml(mb) : '') + '</span>'
+    + '</span>';
+  document.body.appendChild(n);
 
-  b.querySelector('.battery-banner-fix').onclick = function() {
-    b.remove();
-    // The same dialog the button has always opened: release notes, then a
+  var hide = setTimeout(function() { _updHideNudge(n); }, UPD_NUDGE_MS);
+  var open = function() {
+    clearTimeout(hide);
+    _updHideNudge(n);
+    // The same dialog the menu has always opened: release notes, then a
     // Download the user presses. Nothing downloads without that press.
     _promptUpdate(
       { tag_name: info.tag, body: info.body },
@@ -9723,9 +9757,9 @@ function maybeShowUpdateBanner() {
       info.ahead
     );
   };
-  b.querySelector('.battery-banner-dismiss').onclick = function() {
-    _updWrite(UPD_K_SNOOZED, { tag: info.tag, at: Date.now() });
-    b.remove();
+  n.onclick = open;
+  n.onkeydown = function(e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
   };
 }
 
@@ -9754,8 +9788,7 @@ function autoCheckForUpdates() {
   var cached = _updRead(UPD_K_FOUND);
   if (cached && cached.code) _updApply(cached);
 
-  var checked = _updRead(UPD_K_CHECKED);
-  if (checked && (Date.now() - checked) < UPD_CHECK_EVERY_MS) return;
+  if (_updCheckedRecently()) return;
 
   // Ten is far more than enough to find the highest version, and a third of
   // the payload of the list the button asks for.
@@ -9768,7 +9801,7 @@ function autoCheckForUpdates() {
     // is settled, and recording it is what keeps this to one request a day.
     var settled = installable
       || !res.newest || res.newest.code <= res.mineCode;
-    if (settled) _updWrite(UPD_K_CHECKED, Date.now());
+    if (settled) _updStamp();
 
     if (!installable) {
       try { localStorage.removeItem(UPD_K_FOUND); } catch (e) {}
