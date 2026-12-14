@@ -9559,7 +9559,7 @@ function checkForUpdates() {
       // reason to ask GitHub again today. Only here: "newest has no APK yet"
       // below is a state that can change within the hour, so that one is left
       // unrecorded on purpose and tried again next launch.
-      _updWrite(UPD_K_CHECKED, Date.now());
+      _updStamp();
       _updAvailable = null;
       try { localStorage.removeItem(UPD_K_FOUND); } catch (e) {}
       _updMarkDrawer(null);
@@ -9574,7 +9574,7 @@ function checkForUpdates() {
     reset('Update to ' + best.rel.tag_name);
     // Pressing the button is itself a check, so record it and remember what it
     // found: the automatic one has no reason to ask again today.
-    _updWrite(UPD_K_CHECKED, Date.now());
+    _updStamp();
     var found = _updSummarise(best, ahead);
     _updWrite(UPD_K_FOUND, found);
     _updAvailable = found;
@@ -9611,6 +9611,35 @@ var UPD_K_SNOOZED = 'muzio_upd_snoozed';
 
 var _updRan = false;        // one automatic check per launch
 var _updAvailable = null;   // the release to offer, once known
+
+// "Checked today" is a claim about one build: nothing newer than THIS was out
+// as of then. Installing an update throws the claim away with the build it was
+// measured against, so the stamp carries the version it was taken on and a
+// different version voids it.
+//
+// Recording only the time was wrong in a way that hid itself: after installing
+// an update the app went blind for the rest of the day, and that is exactly the
+// launch where the next release is most likely to be waiting. Someone updating
+// on the day of a release would open the app again and again and be told
+// nothing, while the button — which never had a window — found it every time.
+function _updStamp() {
+  _updWrite(UPD_K_CHECKED, {
+    at: Date.now(),
+    code: _appVersion ? _appVersion.versionCode : null
+  });
+}
+function _updCheckedRecently() {
+  var rec = _updRead(UPD_K_CHECKED);
+  if (!rec || !_appVersion) return false;
+  // Stamps written before this were a bare number with no version attached.
+  // One extra check clears them for good, so they count as stale.
+  if (typeof rec !== 'object' || typeof rec.at !== 'number') return false;
+  if (rec.code !== _appVersion.versionCode) return false;
+  var age = Date.now() - rec.at;
+  // A clock pushed backwards would otherwise leave a stamp sitting in the
+  // future, which no amount of waiting makes stale.
+  return age >= 0 && age < UPD_CHECK_EVERY_MS;
+}
 
 function _updRead(key) {
   try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch (e) { return null; }
@@ -9754,8 +9783,7 @@ function autoCheckForUpdates() {
   var cached = _updRead(UPD_K_FOUND);
   if (cached && cached.code) _updApply(cached);
 
-  var checked = _updRead(UPD_K_CHECKED);
-  if (checked && (Date.now() - checked) < UPD_CHECK_EVERY_MS) return;
+  if (_updCheckedRecently()) return;
 
   // Ten is far more than enough to find the highest version, and a third of
   // the payload of the list the button asks for.
@@ -9768,7 +9796,7 @@ function autoCheckForUpdates() {
     // is settled, and recording it is what keeps this to one request a day.
     var settled = installable
       || !res.newest || res.newest.code <= res.mineCode;
-    if (settled) _updWrite(UPD_K_CHECKED, Date.now());
+    if (settled) _updStamp();
 
     if (!installable) {
       try { localStorage.removeItem(UPD_K_FOUND); } catch (e) {}

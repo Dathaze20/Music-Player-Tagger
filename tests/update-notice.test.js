@@ -211,3 +211,141 @@ describe('cached release notes survive the trip', () => {
     expect(api._updNotes(null)).toBe('');
   });
 });
+
+// ─── The once-a-day window ───
+//
+// The quiet check asks GitHub at most once a day, and that window is the one
+// thing standing between "there is an update" and the user being told. It was
+// keyed on time alone, which reads as "I already looked today" — but what it
+// actually means is "nothing was newer than THIS build when I looked", and
+// installing an update throws the build it was measured against away.
+//
+// The symptom was a silent app on exactly the launches that matter: someone
+// who installs a release and opens the app again gets nothing until the day is
+// up, while the Check for Updates button, which has no window, finds it every
+// time. These pin the window to the build it was taken on.
+function windowHarness() {
+  const store = new Map();
+  const ctx = new Function(`
+    var localStorage = arguments[0];
+    var _appVersion = null;
+    ${SRC.match(/var UPD_CHECK_EVERY_MS\s*=.*?;/)[0]}
+    ${SRC.match(/var UPD_K_CHECKED = .*;/)[0]}
+    ${extract('_updRead')}
+    ${extract('_updWrite')}
+    ${extract('_updStamp')}
+    ${extract('_updCheckedRecently')}
+    return {
+      stamp: _updStamp,
+      fresh: _updCheckedRecently,
+      setVersion: function (c) { _appVersion = c === null ? null : { versionCode: c }; },
+      raw: function () { return _updRead(UPD_K_CHECKED); },
+      key: UPD_K_CHECKED,
+      WINDOW: UPD_CHECK_EVERY_MS
+    };
+  `)({
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k)
+  });
+  ctx.store = store;
+  return ctx;
+}
+
+describe('the once-a-day window belongs to one build', () => {
+  it('is a full day long, not something shorter by accident', () => {
+    expect(windowHarness().WINDOW).toBe(DAY);
+  });
+
+  it('holds for the rest of the day on the build it was taken on', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.stamp();
+    expect(h.fresh()).toBe(true);
+  });
+
+  it('lapses once the day is up', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.store.set(h.key, JSON.stringify({ at: Date.now() - DAY - 1000, code: 10922 }));
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('is void after an update, however recently it was taken', () => {
+    const h = windowHarness();
+    h.setVersion(10921);
+    h.stamp();                 // checked a moment ago, on the old build
+    expect(h.fresh()).toBe(true);
+    h.setVersion(10922);       // the update is now installed
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('is void on a downgrade too, not only on a newer build', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.stamp();
+    h.setVersion(10921);
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('records which build it was taken on, not just when', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.stamp();
+    const rec = h.raw();
+    expect(rec.code).toBe(10922);
+    expect(typeof rec.at).toBe('number');
+  });
+
+  it('treats a stamp left by an older build of the app as stale', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.store.set(h.key, JSON.stringify(Date.now()));   // the old bare-timestamp form
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('does not go blind forever when the clock is pushed backwards', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.store.set(h.key, JSON.stringify({ at: Date.now() + 5 * DAY, code: 10922 }));
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('checks when nothing has ever been recorded', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    expect(h.fresh()).toBe(false);
+  });
+
+  it('survives junk in storage rather than throwing on launch', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    for (const junk of ['not json', '[]', 'null', '{"at":"soon","code":10922}']) {
+      h.store.set(h.key, junk);
+      expect(h.fresh()).toBe(false);
+    }
+  });
+
+  it('does not claim freshness before the installed version is known', () => {
+    const h = windowHarness();
+    h.setVersion(10922);
+    h.stamp();
+    h.setVersion(null);        // bridge has not answered yet
+    expect(h.fresh()).toBe(false);
+  });
+});
+
+describe('every site that records a check records the build with it', () => {
+  it('leaves no bare Date.now() stamp behind in app.js', () => {
+    expect(SRC).not.toMatch(/_updWrite\(\s*UPD_K_CHECKED\s*,\s*Date\.now\(\)\s*\)/);
+  });
+
+  it('writes the stamp through the one helper, from the button and the quiet check', () => {
+    const calls = SRC.match(/(?<!function )_updStamp\(\)/g) || [];
+    expect(calls.length).toBe(3);   // "latest", "update found", quiet check
+  });
+
+  it('reads the window through the helper, not by comparing the raw value', () => {
+    expect(extract('autoCheckForUpdates')).toContain('_updCheckedRecently()');
+  });
+});

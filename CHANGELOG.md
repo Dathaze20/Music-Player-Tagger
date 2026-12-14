@@ -7,6 +7,21 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.23
+
+The "an update is available" strip comes back after you install one.
+
+### In this version
+
+- The app checks for a new version at most once a day, and it used to count
+  that check by the clock alone. Install an update and it kept the old answer
+  for the rest of the day — so on the launch straight after updating, the one
+  launch where the next release is most likely to be waiting, it said nothing.
+  The check now remembers which version it was asking about, and installing a
+  different one makes it look again on the next launch.
+- A stored check whose clock sits in the future no longer silences the notice
+  for good.
+
 ## v1.9.22
 
 Picking a cover from the gallery now goes through the same rule a found one
