@@ -6,10 +6,23 @@
       package only: the copy of this app from before 1.9.0, when the identity
       changed. That old copy cannot be updated by anything this app installs and
       carries the same name and icon, so the app needs to be able to see whether
-      it is still there and offer to remove it. Nothing else is queried.
+      it is still there and offer to remove it.
+
+      Chrome is named for the cover-art search, which opens a picture search
+      the results of which are then saved by hand — a step that only works in
+      the browser the person actually uses, so the link is pinned to Chrome
+      rather than left to whatever handles a web address. The browser intent
+      below keeps the fallback working when Chrome is absent: without it the
+      chooser cannot be resolved on Android 11+ either. Nothing else is
+      queried.
     -->
     <queries>
         <package android:name="com.muzioai.app" />
+        <package android:name="com.android.chrome" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
     </queries>
 
     <!-- Foreground service (required on all API levels) -->

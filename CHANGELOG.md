@@ -7,6 +7,34 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.17
+
+One "Allow" for a whole album instead of one per song, and two new ways to get
+a cover without leaving the tag editor.
+
+- **Saving an album asks Android once, not once per song.** Changing the artist
+  on a 22-track album meant 22 "Allow" taps, one after another, for something
+  you asked for once. Android has a way to ask about a whole batch in a single
+  dialog, and the app had it built and wired up but never actually called it.
+  It does now, for the album editor and for editing a selection of songs. If
+  the one dialog is declined or the phone is too old to have it, every file
+  still gets written exactly the way it did before — this can only ever remove
+  prompts, never add one, and never stops a save that used to work
+- **The pencil on the cover offers to find it for you.** It used to go
+  straight to your photos. Now it asks which way you want: **Find cover art**
+  looks the record up and fetches the official cover, **Search the web for it**
+  opens a picture search for that exact album in Chrome, and **Choose from
+  phone** is the picker it always was, unchanged. The lookup is good for
+  properly released records — it found covers for every one of nine albums
+  tested, underground ones included — and finds nothing for a lot of mixtapes,
+  which simply are not in the database. When it comes up empty it offers you
+  the search rather than just giving up
+- **A cover you already have is never replaced without asking.** If there is
+  artwork on the song, a cover found by the lookup asks first and names what it
+  is about to do. Picking a file yourself still replaces it straight away,
+  because that is an explicit choice about that one song. Cover art is kept
+  out of AI Fill entirely, so nothing about tagging has changed
+
 ## v1.9.16
 
 Fixes "That song is no longer in the library" appearing about the song that is

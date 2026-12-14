@@ -1988,6 +1988,14 @@ body.np-open .alpha-strip { display: none !important; }
   color: #fff;
   cursor: pointer;
   border: 1.5px solid rgba(255,255,255,0.25);
+  /* It became a button when it stopped going straight to the file picker and
+     started offering a choice; these keep a button looking exactly as the
+     label did. */
+  padding: 0;
+  font-family: inherit;
+  line-height: 1;
+  -webkit-appearance: none;
+  appearance: none;
 }
 .te-art-wrap:active .te-art-pencil { background: rgba(0,0,0,0.9); }
 .te-fields { display: flex; flex-direction: column; gap: 0; }
