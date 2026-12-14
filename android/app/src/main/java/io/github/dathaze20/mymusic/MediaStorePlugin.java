@@ -99,6 +99,7 @@ public class MediaStorePlugin extends Plugin {
     private static final int    SAF_REQUEST_CODE          = 9002;
     private static final int    WRITE_ACCESS_REQUEST_CODE = 9003;
     private static final int    DELETE_REQUEST_CODE       = 9005;
+    private static final int    RINGTONE_PICK_REQUEST_CODE = 9006;
     private static final String PREFS_NAME             = "muzio_prefs";
     private static final String PREF_SAF_URI           = "saf_tree_uri";
 
@@ -117,6 +118,8 @@ public class MediaStorePlugin extends Plugin {
     private PluginCall savedSafCall;
     private PluginCall savedWriteAccessCall;
     private PluginCall savedDeleteCall;
+    private PluginCall savedRingtonePickCall;
+    private int        pendingRingtoneType = RingtoneManager.TYPE_RINGTONE;
     private List<Uri>  pendingDeleteUris;
     // Deleted before the consent dialog appeared, on Android 10. Carried across
     // it so the retry does not mistake an already-deleted file for a failure.
@@ -1342,6 +1345,33 @@ public class MediaStorePlugin extends Plugin {
     protected void handleOnActivityResult(int requestCode, int resultCode, Intent data) {
         super.handleOnActivityResult(requestCode, resultCode, data);
 
+        if (requestCode == RINGTONE_PICK_REQUEST_CODE) {
+            PluginCall call = savedRingtonePickCall;
+            int        type = pendingRingtoneType;
+            savedRingtonePickCall = null;
+            if (call == null) return;
+            call.setKeepAlive(false);
+            JSObject r = new JSObject();
+            if (resultCode != Activity.RESULT_OK) {
+                r.put("picked", false);
+                call.resolve(r);
+                return;
+            }
+            try {
+                Uri picked = data == null ? null
+                    : data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+                // A null URI here is the Silent row, not a failure.
+                rememberRingtone(getContext(), type);
+                RingtoneManager.setActualDefaultRingtoneUri(getContext(), type, picked);
+                r.put("picked", true);
+                r.put("silent", picked == null);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject("pickRingtone: " + e.getMessage());
+            }
+            return;
+        }
+
         if (requestCode == WRITE_ACCESS_REQUEST_CODE) {
             PluginCall call = savedWriteAccessCall;
             savedWriteAccessCall = null;
@@ -2072,6 +2102,7 @@ public class MediaStorePlugin extends Plugin {
                 resolver.update(item, done, null, null);
             }
 
+            rememberRingtone(ctx, type);
             RingtoneManager.setActualDefaultRingtoneUri(ctx, type, item);
 
             JSObject res = new JSObject();
@@ -2081,6 +2112,116 @@ public class MediaStorePlugin extends Plugin {
             call.resolve(res);
         } catch (Exception e) {
             call.reject("saveRingtoneClip: " + e.getMessage());
+        }
+    }
+
+    // ─── Putting a ringtone back ────────────────────────────────────────────
+    //
+    // Setting a ringtone is one tap and is easy to do by accident — the "whole
+    // song" button sits next to the trimmer's save. Undoing it was impossible
+    // from inside the app, which is the worse half of that trade.
+    //
+    // There is no public API for "the ringtone this phone shipped with", so
+    // the only honest way to offer an undo is to remember what was there
+    // before touching it. Written once, on the first change of each kind, so
+    // that setting three songs in a row and then asking for it back returns
+    // the one that was there at the start rather than the second-to-last
+    // thing My Music did.
+    private static String prevRingtoneKey(int type) {
+        return "prev_ringtone_" + type;
+    }
+
+    private void rememberRingtone(Context ctx, int type) {
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String key = prevRingtoneKey(type);
+            if (prefs.contains(key)) return;        // the first one is the one worth keeping
+            Uri now = RingtoneManager.getActualDefaultRingtoneUri(ctx, type);
+            // An empty string is a real answer: silent. Storing it as "" and
+            // reading it back restores silence rather than quietly doing
+            // nothing, which is what a null here would mean.
+            prefs.edit().putString(key, now == null ? "" : now.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private static int ringtoneType(String kind) {
+        String k = String.valueOf(kind).toLowerCase();
+        if ("notification".equals(k)) return RingtoneManager.TYPE_NOTIFICATION;
+        if ("alarm".equals(k))        return RingtoneManager.TYPE_ALARM;
+        return RingtoneManager.TYPE_RINGTONE;
+    }
+
+    /**
+     * Put back whatever was set before My Music first changed it. Resolves
+     * { restored: false } when there is nothing remembered, so the page can
+     * offer the system picker instead of claiming to have done something.
+     */
+    @PluginMethod
+    public void resetRingtone(PluginCall call) {
+        int type = ringtoneType(call.getString("type", "ringtone"));
+        Context ctx = getContext();
+
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.System.canWrite(ctx)) {
+            JSObject res = new JSObject();
+            res.put("restored", false);
+            res.put("needsPermission", true);
+            call.resolve(res);
+            return;
+        }
+
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String key = prevRingtoneKey(type);
+            if (!prefs.contains(key)) {
+                JSObject res = new JSObject();
+                res.put("restored", false);
+                call.resolve(res);
+                return;
+            }
+            String prev = prefs.getString(key, "");
+            RingtoneManager.setActualDefaultRingtoneUri(
+                ctx, type, (prev == null || prev.isEmpty()) ? null : Uri.parse(prev));
+            // Forget it now, so the next thing they set becomes the new
+            // "before" rather than this one being handed back for ever.
+            prefs.edit().remove(key).apply();
+
+            JSObject res = new JSObject();
+            res.put("restored", true);
+            res.put("silent", prev == null || prev.isEmpty());
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("resetRingtone: " + e.getMessage());
+        }
+    }
+
+    /** Open Android's own ringtone picker and apply whatever comes back. */
+    @PluginMethod
+    public void pickRingtone(PluginCall call) {
+        int type = ringtoneType(call.getString("type", "ringtone"));
+        Context ctx = getContext();
+
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.System.canWrite(ctx)) {
+            JSObject res = new JSObject();
+            res.put("picked", false);
+            res.put("needsPermission", true);
+            call.resolve(res);
+            return;
+        }
+
+        try {
+            Intent intent = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, type);
+            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true);
+            intent.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                            RingtoneManager.getActualDefaultRingtoneUri(ctx, type));
+            savedRingtonePickCall = call;
+            pendingRingtoneType   = type;
+            call.setKeepAlive(true);
+            getActivity().startActivityForResult(intent, RINGTONE_PICK_REQUEST_CODE);
+        } catch (Exception e) {
+            savedRingtonePickCall = null;
+            call.reject("pickRingtone: " + e.getMessage());
         }
     }
 
@@ -2123,6 +2264,7 @@ public class MediaStorePlugin extends Plugin {
             // Settings stores the URI, so the ringtone plays either way. It may
             // show under a plain name in Android's settings. That is the whole
             // cost, and it is much the cheaper of the two.
+            rememberRingtone(ctx, type);
             RingtoneManager.setActualDefaultRingtoneUri(ctx, type, uri);
 
             JSObject res = new JSObject();

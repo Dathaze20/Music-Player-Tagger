@@ -413,6 +413,25 @@ var NativeBridge = (function() {
     return plugin.saveRingtoneClip({ data: base64Wav, name: name, type: type });
   }
 
+  // Put back whatever was set before My Music first changed it. Resolves
+  // { restored: false } when there is nothing to put back.
+  function resetRingtone(type) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.resetRingtone) {
+      return Promise.reject(new Error('resetRingtone not available'));
+    }
+    return plugin.resetRingtone({ type: type });
+  }
+
+  // Android's own ringtone picker, including its Default and Silent rows.
+  function pickRingtone(type) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.pickRingtone) {
+      return Promise.reject(new Error('pickRingtone not available'));
+    }
+    return plugin.pickRingtone({ type: type });
+  }
+
   function openWriteSettingsScreen() {
     var plugin = getPlugin('MediaStore');
     if (!plugin || !plugin.openWriteSettingsScreen) return Promise.resolve();
@@ -464,6 +483,8 @@ var NativeBridge = (function() {
            findDeadFiles: findDeadFiles,
            setAsRingtone: setAsRingtone,
            saveRingtoneClip: saveRingtoneClip,
+           resetRingtone: resetRingtone,
+           pickRingtone: pickRingtone,
            openWriteSettingsScreen: openWriteSettingsScreen,
            saveToDownloads: saveToDownloads, readClipboard: readClipboard,
            getAppVersion: getAppVersion, openExternal: openExternal,

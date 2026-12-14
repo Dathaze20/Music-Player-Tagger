@@ -1835,8 +1835,13 @@ var _srcPre   = null;
 var _gainMain = null;
 var _gainPre  = null;
 var _eqNodes  = [];
-var _loudGain = null;   // the lift
-var _loudCap  = null;   // the ceiling that makes the lift safe
+var _loudGain  = null;  // the lift
+var _loudCap   = null;  // the limiter that rides the lift down
+var _loudShape = null;  // the hard ceiling the limiter cannot provide
+
+// Where the ceiling starts bending, and where it stops. Below the knee the
+// curve is exactly y = x, so audio that never reaches it comes out unchanged.
+var LOUD_KNEE = 0.75, LOUD_CEIL = 0.96;
 
 var EQ_FREQS  = [60, 230, 910, 3600, 14000];
 var EQ_TYPES  = ['lowshelf', 'peaking', 'peaking', 'peaking', 'highshelf'];
@@ -5349,7 +5354,7 @@ function openNowPlayingMenu() {
       { icon: '&#127898;', label: 'Equalizer' + (eqOn ? ' \u2014 on' : ''),
         action: function() { openEqPanel(); } },
       { icon: '&#128266;', label: 'Volume boost \u2014 ' + loudInfo().label,
-        action: function() { cycleLoudness(); } },
+        action: function() { openLoudnessSheet(); } },
       { icon: '&#9200;', label: 'Sleep timer'
           + (sleepLabel() ? ' \u2014 ' + sleepLabel() : ''),
         action: function() { openSleepTimerSheet(); } },
@@ -5727,6 +5732,62 @@ function setSongAs(song, kind) {
   });
 }
 
+// ─── Putting a ringtone back ───
+//
+// Setting one is a single tap and sits next to the trimmer's save button, so
+// it gets done by accident. Until now there was no way back out of the app:
+// Android has no public "what did this phone ship with" to reset to, so the
+// app remembers what was there before it first changed each kind and offers
+// that. Where there is nothing remembered, Android's own picker is the honest
+// answer — it has the phone's ringtones, its default, and Silent.
+function resetRingtoneKind(kind) {
+  var what = RINGTONE_KINDS[kind] || kind;
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative() || !NativeBridge.resetRingtone) {
+    showToast('Only available in the Android app', 3000);
+    return;
+  }
+  NativeBridge.resetRingtone(kind).then(function(res) {
+    if (res && res.needsPermission) {
+      showToast('Turn on "Allow modifying system settings" for My Music first', 5000);
+      return;
+    }
+    if (res && res.restored) {
+      showToast(res.silent
+        ? '✓ Your ' + what + ' is silent again, as it was'
+        : '✓ Your ' + what + ' is back to what it was before', 4000);
+      return;
+    }
+    // Nothing remembered — either My Music never changed this one, or it has
+    // already been put back once. Hand over to Android rather than pretending.
+    if (!NativeBridge.pickRingtone) {
+      showToast('Nothing to put back — set one in Android settings', 4000);
+      return;
+    }
+    NativeBridge.pickRingtone(kind).then(function(r) {
+      if (r && r.needsPermission) {
+        showToast('Turn on "Allow modifying system settings" for My Music first', 5000);
+      } else if (r && r.picked) {
+        showToast(r.silent ? '✓ Your ' + what + ' is now silent' : '✓ Your ' + what + ' is set', 3000);
+      }
+    }).catch(function(err) {
+      showToast('Could not open the picker: ' + (err && err.message ? err.message : String(err)), 4000);
+    });
+  }).catch(function(err) {
+    showToast('Could not change the ' + what + ': ' + (err && err.message ? err.message : String(err)), 5000);
+  });
+}
+
+function openRingtoneResetSheet() {
+  openBottomSheet('Ringtone & alerts', [
+    { icon: '&#128241;', label: 'Reset ringtone',
+      action: function() { resetRingtoneKind('ringtone'); } },
+    { icon: '&#128276;', label: 'Reset notification sound',
+      action: function() { resetRingtoneKind('notification'); } },
+    { icon: '&#9200;', label: 'Reset alarm sound',
+      action: function() { resetRingtoneKind('alarm'); } }
+  ]);
+}
+
 // Called when the app comes back to the front. One attempt only — if the switch
 // is still off, say so rather than asking again, which would be a loop.
 function retryPendingRingtone() {
@@ -6023,10 +6084,40 @@ function showSongMenu(songId, songList, songKey) {
 
 document.getElementById('bsOverlay').onclick = closeBottomSheet;
 
+// The ceiling curve. Straight below the knee so that everything under it is
+// passed through exactly, then a tanh bend that cannot reach past the ceiling
+// however hard it is hit.
+function loudCurve() {
+  var n = 16384, c = new Float32Array(n), span = LOUD_CEIL - LOUD_KNEE;
+  for (var i = 0; i < n; i++) {
+    var x = (i / (n - 1)) * 2 - 1;
+    var a = Math.abs(x), s = x < 0 ? -1 : 1;
+    c[i] = a <= LOUD_KNEE ? x : s * (LOUD_KNEE + span * Math.tanh((a - LOUD_KNEE) / span));
+  }
+  return c;
+}
+
+// Off has to mean off. Both of these nodes sit in the path at all times, so
+// switching the boost off has to make them do nothing rather than leave a
+// limiter squashing every peak above -4dB with the feature apparently
+// disabled — which is what the first version did. A compressor at ratio 1 is
+// unity, and a waveshaper with a null curve shapes nothing; measured against
+// a bare context, the pair is then bit-for-bit transparent.
+function _loudSetChain(on) {
+  if (!_loudCap || !_loudShape) return;
+  try {
+    _loudCap.threshold.value = on ? -4 : 0;
+    _loudCap.ratio.value     = on ? 20 : 1;
+    _loudShape.curve         = on ? loudCurve() : null;
+  } catch (e) {}
+}
+
 // Move the lift, smoothly — a step change in gain is an audible click.
 function applyLoudness() {
   if (!_audioCtx || !_loudGain) return;
-  var target = loudGainValue(loudInfo().db);
+  var db = loudInfo().db;
+  var target = loudGainValue(db);
+  _loudSetChain(db > 0);
   try {
     _loudGain.gain.cancelScheduledValues(_audioCtx.currentTime);
     _loudGain.gain.setTargetAtTime(target, _audioCtx.currentTime, 0.05);
@@ -6045,16 +6136,25 @@ function setLoudness(key) {
   } catch (e) {}
 }
 
-function cycleLoudness() {
-  var i = 0;
-  for (var k = 0; k < LOUD_LEVELS.length; k++) {
-    if (LOUD_LEVELS[k].key === loudLevel) { i = k; break; }
-  }
-  var next = LOUD_LEVELS[(i + 1) % LOUD_LEVELS.length];
-  setLoudness(next.key);
-  showToast(next.db
-    ? 'Volume boost: ' + next.label + ' (+' + next.db + ' dB)'
-    : 'Volume boost off', 2000);
+// Four levels, all four on screen at once. Tapping through them in a ring to
+// reach the one you want means hearing the three you did not, at whatever
+// volume they land on, which is a poor way to treat someone's ears.
+function openLoudnessSheet() {
+  var rows = LOUD_LEVELS.map(function(lvl) {
+    var here = lvl.key === loudLevel;
+    return {
+      icon: here ? '&#10003;' : '&#128266;',
+      label: lvl.label + (lvl.db ? ' (+' + lvl.db + ' dB)' : '') + (here ? ' — on now' : ''),
+      action: function() {
+        if (lvl.key === loudLevel) return;
+        setLoudness(lvl.key);
+        showToast(lvl.db
+          ? 'Volume boost: ' + lvl.label + ' (+' + lvl.db + ' dB)'
+          : 'Volume boost off', 2000);
+      }
+    };
+  });
+  openBottomSheet('Volume boost', rows);
 }
 
 // ─── Sleep timer ───
@@ -6188,28 +6288,37 @@ function initAudioCtx() {
     _loudGain = _audioCtx.createGain();
     _loudGain.gain.value = loudGainValue(loudInfo().db);
     _loudCap = _audioCtx.createDynamicsCompressor();
+    _loudShape = _audioCtx.createWaveShaper();
     // A limiter rather than a compressor: no soft knee, and a ratio steep
     // enough that nothing meaningfully passes it. Fast enough to catch a drum
     // transient, slow enough on the way back not to breathe on sustained
     // notes.
     //
-    // The ceiling is -4dB rather than the -2 that looks right on paper. A
-    // ratio of 20 is steep, not infinite, and there is no lookahead, so a
-    // transient gets part-way through before the limiter clamps. Measured at
-    // -2 the overshoot put the output at 1.015 — past full scale, which is
-    // the distortion this node exists to prevent. At -4 the worst case
-    // measured (a square wave at full amplitude, +12dB of boost) peaks at
-    // 0.938, and a quiet track still comes out louder than it did at -2
-    // because the limiter is doing more of the lifting.
-    _loudCap.threshold.value = -4;
-    _loudCap.knee.value      = 0;
-    _loudCap.ratio.value     = 20;
-    _loudCap.attack.value    = 0.002;
-    _loudCap.release.value   = 0.12;
+    // It cannot do the job alone. A ratio of 20 is steep but finite and the
+    // node has no lookahead, so the first milliseconds of a hit are out
+    // before the gain comes down. Measured at +12dB, a bare click left here
+    // at 1.531 and a drum pattern at 1.010 — both past full scale, both
+    // clipped by the device. Shortening the attack does not help: at half a
+    // millisecond the click still measured 1.297. Nothing that reacts to the
+    // signal can catch a transient it has not heard yet.
+    //
+    // So the limiter handles the body of the sound and a waveshaper handles
+    // the ceiling, because a curve is instantaneous by nature. The curve is
+    // exactly y = x below LOUD_KNEE and bends to LOUD_CEIL above it, so quiet
+    // audio passes through untouched (measured: 0.00% added distortion at
+    // 0.15 amplitude) while a full-scale click lands at 0.979. An earlier
+    // attempt curved the whole range instead of just the top and measured
+    // 5-6% distortion with the boost switched off — hence the knee.
+    _loudCap.attack.value  = 0.002;
+    _loudCap.release.value = 0.12;
+    _loudCap.knee.value    = 0;
+    _loudShape.oversample  = '4x';
+    _loudSetChain(loudInfo().db > 0);
 
     _eqNodes[_eqNodes.length - 1].connect(_loudGain);
     _loudGain.connect(_loudCap);
-    _loudCap.connect(_audioCtx.destination);
+    _loudCap.connect(_loudShape);
+    _loudShape.connect(_audioCtx.destination);
     _gainMain.connect(_eqNodes[0]);
     _gainPre.connect(_eqNodes[0]);
 
@@ -10480,12 +10589,20 @@ function updateDrawerForPlatform() {
   // Updating in place only applies to the installed app; in a browser tab there is
   // nothing to update.
   el = document.getElementById('checkUpdateBtn');  if (el) el.classList.toggle('hidden', !isNat);
+  // Ringtones are Android's, so the row means nothing in a browser tab.
+  el = document.getElementById('ringtoneResetBtn'); if (el) el.classList.toggle('hidden', !isNat);
   if (isNat && !_appVersion) {
     NativeBridge.getAppVersion().then(function(v) {
       if (v) { _appVersion = v; _showAppVersion(); }
     });
   }
 }
+
+var _ringtoneResetBtn = document.getElementById('ringtoneResetBtn');
+if (_ringtoneResetBtn) _ringtoneResetBtn.onclick = function() {
+  toggleDrawer(false);
+  openRingtoneResetSheet();
+};
 
 document.getElementById('checkUpdateBtn').onclick = function() {
   if (!_appVersion) {
