@@ -6845,12 +6845,7 @@ function lookupCoverArt(song) {
     function attempt(i) {
       if (i >= tries.length) return Promise.resolve(null);
       return NativeBridge.fetchImage(tries[i], COVER_ART_SIZE).then(function(res) {
-        if (res && res.found && res.data) {
-          return {
-            data: res.data, title: ids.title, width: res.width || 0,
-            srcWidth: res.srcWidth || 0, srcHeight: res.srcHeight || 0
-          };
-        }
+        if (res && res.found && res.data) return { data: res.data, title: ids.title };
         return attempt(i + 1);
       }, function() { return attempt(i + 1); });
     }
@@ -6891,50 +6886,17 @@ function openCoverArtMenu(song, opts) {
             }
             return;
           }
-          // Say how big it is. What the archive holds for a record is whatever
-          // somebody uploaded, and for some it is a small soft scan — so the
-          // size is the one thing that says whether this is worth keeping, and
-          // guessing from a 120px preview tile is no way to judge it.
-          var px = found.width ? found.width + 'px' : '';
-
-          // A cover is square. One that is not is somebody's scan with extra
-          // around it, and squaring it takes a slice off each side — which is
-          // exactly where a parental advisory mark sits. Ask before cutting
-          // anything, rather than quietly handing back a cover with a corner
-          // missing. A percent or two is scanning slop, not lost artwork.
-          if (found.srcWidth && found.srcHeight) {
-            var longest = Math.max(found.srcWidth, found.srcHeight);
-            var shortest = Math.min(found.srcWidth, found.srcHeight);
-            if (longest - shortest > longest * 0.02) {
-              var cut = Math.round((1 - shortest / longest) * 100);
-              if (!confirm('The archive\'s copy of this one is not square — it is '
-                         + found.srcWidth + ' by ' + found.srcHeight + '.\n\n'
-                         + 'Making it fit would cut about ' + cut
-                         + '% off the sides, which can take the parental advisory '
-                         + 'mark or anything else in a corner with it.\n\n'
-                         + 'Use it anyway?\n\n'
-                         + 'Cancel to search the web for a square one instead.')) {
-                searchCoverArtOnWeb(song);
-                return;
-              }
-            }
-          }
+          // One question, and only the one that protects work already done:
+          // is it all right to replace a cover that is already here. The shape
+          // and the size are the app's problem, not something to hand back to
+          // the person as a decision — the plugin squares and sizes a found
+          // cover exactly as the picker squares and sizes a chosen one, so
+          // there is nothing left to warn about.
           if (opts.hasArt && opts.hasArt()
               && !confirm('There is already a cover here.\n\n'
-                        + (px ? 'The one just found is ' + px + '.\n\n' : '')
                         + 'Replace it with the one just found?')) return;
           opts.apply(found.data);
-          if (found.width && found.width < 500) {
-            // Low enough that it will look soft on a phone screen. Applied all
-            // the same — it may still beat nothing — but the better route is
-            // offered rather than left to be discovered.
-            if (confirm('Applied, but it is only ' + px + ' and will look soft.\n\n'
-                      + 'Search the web for a sharper one?')) {
-              searchCoverArtOnWeb(song);
-            }
-            return;
-          }
-          showToast('Cover found' + (px ? ' (' + px + ')' : '') + ' — Save to keep it', 3000);
+          showToast('Cover found — Save to keep it', 3000);
         });
       }
     });

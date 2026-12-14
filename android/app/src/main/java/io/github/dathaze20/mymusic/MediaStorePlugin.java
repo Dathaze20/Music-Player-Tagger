@@ -501,11 +501,15 @@ public class MediaStorePlugin extends Plugin {
             android.graphics.Bitmap scaled;
             try {
                 int bw = bmp.getWidth(), bh = bmp.getHeight();
+                int bLong = Math.max(bw, bh), bShort = Math.min(bw, bh);
                 android.graphics.Bitmap sq = bmp;
-                if (bw != bh) {
-                    int side = Math.min(bw, bh);
+                // The same rule fetchImage uses: a little out of square is
+                // stretched closed, a lot is cropped. Art embedded by other
+                // taggers is not always square, and this is the path all of it
+                // takes on its way to the screen.
+                if (bw != bh && bLong - bShort > bLong * 0.15f) {
                     sq = android.graphics.Bitmap.createBitmap(
-                        bmp, (bw - side) / 2, (bh - side) / 2, side, side);
+                        bmp, (bw - bShort) / 2, (bh - bShort) / 2, bShort, bShort);
                     if (sq != bmp) bmp.recycle();
                 }
                 scaled = android.graphics.Bitmap.createScaledBitmap(sq, reqSize, reqSize, true);
@@ -668,30 +672,42 @@ public class MediaStorePlugin extends Plugin {
                 if (bmp == null) throw new Exception("could not read that image");
 
                 int w = bmp.getWidth(), h = bmp.getHeight();
-                int min = Math.min(w, h);
+                int longest = Math.max(w, h), shortest = Math.min(w, h);
 
-                // Square it, always. This used to happen only when the picture
-                // was larger than the size asked for, so anything smaller was
-                // stored at whatever shape it arrived in — and a cover wider
-                // than it is tall then gets cropped by the layout instead, at
-                // display time, which is how a found cover ended up with its
-                // own title sliced off the edge. Covers are square; make them
-                // square here, once, the same way a picked file already is.
+                // Make it square without asking anybody anything.
+                //
+                // A cover is square; the archive's copy often is not, because
+                // it is somebody's scan. There are only two ways to square a
+                // picture — cut the long sides off, or stretch the short one —
+                // and which is right depends on how far out it is.
+                //
+                // Most are barely out: the album this was reported against is
+                // 600 by 550. Cutting 50 pixels off the sides of that takes
+                // the end of the album title with it, and the sides are where
+                // a parental advisory mark sits. Stretching it closed is nine
+                // percent on one axis, which nobody can see, and loses
+                // nothing. So anything within 15% is stretched.
+                //
+                // Beyond that it is not a cover with scanning slop around it,
+                // it is a picture with something else in the frame, and
+                // stretching would be plainly wrong. Those are cropped from
+                // the middle.
                 android.graphics.Bitmap sq = bmp;
-                if (w != h) {
+                if (w != h && longest - shortest > longest * 0.15f) {
                     sq = android.graphics.Bitmap.createBitmap(
-                        bmp, (w - min) / 2, (h - min) / 2, min, min);
+                        bmp, (w - shortest) / 2, (h - shortest) / 2, shortest, shortest);
                     if (sq != bmp) bmp.recycle();
                 }
 
-                // Scale down to the size asked for, never up. Enlarging a
-                // small scan adds bytes to every file it is written into and
-                // not one pixel of detail.
-                android.graphics.Bitmap scaled = sq;
-                if (min > reqSize) {
-                    scaled = android.graphics.Bitmap.createScaledBitmap(sq, reqSize, reqSize, true);
-                    if (scaled != sq) sq.recycle();
-                }
+                // Always to exactly the size asked for, enlarging if need be.
+                // This is what the phone picker has always done to a chosen
+                // picture, and a found cover that stopped short of it came out
+                // a different size from a chosen one and looked out of place
+                // beside it. Enlarging adds no detail, but it does mean every
+                // cover in the library is the same picture size.
+                android.graphics.Bitmap scaled =
+                    android.graphics.Bitmap.createScaledBitmap(sq, reqSize, reqSize, true);
+                if (scaled != sq) sq.recycle();
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out);
                 int outW = scaled.getWidth(), outH = scaled.getHeight();

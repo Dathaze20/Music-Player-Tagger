@@ -7,6 +7,31 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.21
+
+No more questions about cover art. It is handled the way a picture from your
+phone always has been.
+
+- **Finding a cover asks you nothing.** v1.9.20 put the problem back on you: it
+  said the archive's copy was not square, worked out how much would come off
+  the sides, and made you decide. That is the app's job, not yours. The only
+  question left is the one worth asking — whether to replace a cover that is
+  already there
+- **A cover that is nearly square is stretched closed instead of cut.** Most
+  archive scans are barely out: the album this was reported against is 600 by
+  550. Cutting 50 pixels off the sides of that takes the end of the album title
+  with it, and the sides are where a parental advisory mark sits. Stretching it
+  closed is nine percent on one axis, which nobody can see, and loses nothing.
+  Anything within 15% of square is stretched now. Beyond that it is not a cover
+  with scanning slop around it but a picture with something else in the frame,
+  and those are still cropped from the middle. Art embedded by other taggers
+  goes through the same rule on its way to the screen
+- **A found cover always comes out the exact size a picked one does.** It used
+  to stop at whatever the archive had if that was smaller, so a found cover and
+  a chosen one were different sizes and looked it. Both are drawn to the full
+  size now, enlarging where they have to, which is what picking a picture from
+  the phone has always done
+
 ## v1.9.20
 
 A found cover and a cover you picked are now the same thing, and nothing gets
