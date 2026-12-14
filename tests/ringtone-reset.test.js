@@ -179,8 +179,25 @@ describe('reaching it', () => {
   it('offers all three kinds', () => {
     const sheet = jsFn(APP, 'openRingtoneResetSheet');
     for (const k of ['ringtone', 'notification', 'alarm']) {
-      expect(sheet).toMatch(new RegExp(`resetRingtoneKind\\('${k}'\\)`));
+      expect(sheet).toMatch(new RegExp(`openRingtoneKindSheet\\('${k}'\\)`));
     }
+  });
+
+  it('gives each kind all three ways out', () => {
+    const sheet = jsFn(APP, 'openRingtoneKindSheet');
+    expect(sheet).toMatch(/resetRingtoneKind\(kind\)/);     // put back what I had
+    expect(sheet).toMatch(/pickRingtoneKind\(kind\)/);      // choose another
+    expect(sheet).toMatch(/silenceRingtoneKind\(kind\)/);   // no sound at all
+  });
+
+  it('can silence a sound outright, which no picker detour is needed for', () => {
+    // "No ringtone" was reachable only by finding Silent inside Android's
+    // picker, which is not a way out that anyone finds.
+    expect(jsFn(APP, 'silenceRingtoneKind')).toMatch(/NativeBridge\.setRingtoneSilent\(kind\)/);
+    const java = javaMethod('setRingtoneSilent');
+    expect(java).toMatch(/setActualDefaultRingtoneUri\(ctx, type, null\)/);
+    // and silence is still undoable, so it writes the note first
+    expect(java.indexOf('rememberRingtone')).toBeLessThan(java.indexOf('setActualDefaultRingtoneUri'));
   });
 
   it('falls through to the picker only when nothing was remembered', () => {
@@ -189,19 +206,20 @@ describe('reaching it', () => {
   });
 
   it('does not claim to have done something when it has not', () => {
-    const fn = jsFn(APP, 'resetRingtoneKind');
-    // every success toast is inside a branch that checked a result first
-    expect(fn).toMatch(/if \(res && res\.restored\)/);
-    expect(fn).toMatch(/r && r\.picked/);
+    expect(jsFn(APP, 'resetRingtoneKind')).toMatch(/if \(res && res\.restored\)/);
+    expect(jsFn(APP, 'pickRingtoneKind')).toMatch(/if \(r && r\.picked\)/);
   });
 
-  it('says so when the permission switch is off, both times it can be', () => {
-    const fn = jsFn(APP, 'resetRingtoneKind');
-    expect((fn.match(/needsPermission/g) || []).length).toBe(2);
+  it('says so when the permission switch is off, on every path that can hit it', () => {
+    for (const f of ['resetRingtoneKind', 'pickRingtoneKind', 'silenceRingtoneKind']) {
+      expect(jsFn(APP, f)).toMatch(/needsPermission.*_ringtonePermissionToast\(\)/);
+    }
   });
 
-  it('copes with an older build of the app that has no picker', () => {
-    expect(jsFn(APP, 'resetRingtoneKind')).toMatch(/if \(!NativeBridge\.pickRingtone\)/);
+  it('copes with an older build of the app that lacks the newer methods', () => {
+    expect(jsFn(APP, 'pickRingtoneKind')).toMatch(/!NativeBridge\.pickRingtone/);
+    expect(jsFn(APP, 'silenceRingtoneKind')).toMatch(/!NativeBridge\.setRingtoneSilent/);
+    expect(jsFn(APP, 'resetRingtoneKind')).toMatch(/!NativeBridge\.resetRingtone/);
   });
 
   it('is exposed by the bridge under both names', () => {
@@ -215,5 +233,76 @@ describe('reaching it', () => {
     for (const m of ['resetRingtone', 'pickRingtone']) {
       expect(jsFn(BRIDGE, m)).toMatch(new RegExp(`Promise\\.reject\\(new Error\\('${m} not available'\\)\\)`));
     }
+  });
+});
+
+describe('seeing which song is in use', () => {
+  it('asks Android rather than trusting a note of its own', () => {
+    // A ringtone can be changed in Android's own settings. A note kept here
+    // would go stale and then claim a song that is no longer playing.
+    const java = javaMethod('getRingtoneStatus');
+    expect(java).toMatch(/getActualDefaultRingtoneUri/);
+    expect(java).toMatch(/weSet\.equals\(nowStr\)/);
+  });
+
+  it('forgets the note the moment it stops being true', () => {
+    const java = javaMethod('getRingtoneStatus');
+    expect(java).toMatch(/else \{\s*forgetRingtoneSet/);
+  });
+
+  it('answers for all three sounds in one call', () => {
+    const java = javaMethod('getRingtoneStatus');
+    for (const n of ['ringtone', 'notification', 'alarm']) {
+      expect(java).toMatch(new RegExp(`"${n}"`));
+    }
+  });
+
+  it('tracks the song a clip came from, not just the clip', () => {
+    // The trimmer writes its own file, so the ringtone's URI is never the
+    // song's. Comparing them directly would always say no.
+    expect(JAVA).toMatch(/noteRingtoneSet\(ctx, type, item, call\.getString\("sourceUri", ""\)\)/);
+    expect(APP).toMatch(/saveRingtoneClip\(rtToBase64\(wav\), name, kind,[\s\S]{0,60}song\.contentUri/);
+  });
+
+  it('marks the row in the menu, for each of the three', () => {
+    const menu = jsFn(APP, 'openNowPlayingMenu');
+    for (const k of ['ringtone', 'notification', 'alarm']) {
+      expect(menu).toMatch(new RegExp(`songIsRingtone\\(menuSong, '${k}'\\)`));
+    }
+    expect(menu).toMatch(/in use/);
+  });
+
+  it('refreshes when the menu opens and when the app comes back', () => {
+    expect(jsFn(APP, 'openNowPlayingMenu')).toMatch(/refreshRingtoneStatus\(\)/);
+    const resume = APP.slice(APP.indexOf("document.addEventListener('resume'"));
+    expect(resume.slice(0, 400)).toMatch(/refreshRingtoneStatus\(\)/);
+  });
+
+  it('says no for a song with no file behind it', () => {
+    expect(jsFn(APP, 'songIsRingtone')).toMatch(/if \(!song \|\| !song\.contentUri\) return false;/);
+  });
+
+  it('does not mark every song when nothing is set', () => {
+    // An empty status against an empty contentUri must not read as a match.
+    const fn = new Function(`
+      var _ringtoneStatus = { ringtone: '', notification: '', alarm: '' };
+      ${jsFn(APP, 'songIsRingtone')}
+      return songIsRingtone;
+    `)();
+    expect(fn({ contentUri: '' }, 'ringtone')).toBe(false);
+    expect(fn({ contentUri: 'content://x/1' }, 'ringtone')).toBe(false);
+    expect(fn({}, 'ringtone')).toBe(false);
+    expect(fn(null, 'ringtone')).toBe(false);
+  });
+
+  it('marks exactly the song that is set', () => {
+    const fn = new Function(`
+      var _ringtoneStatus = { ringtone: 'content://x/7', notification: '', alarm: '' };
+      ${jsFn(APP, 'songIsRingtone')}
+      return songIsRingtone;
+    `)();
+    expect(fn({ contentUri: 'content://x/7' }, 'ringtone')).toBe(true);
+    expect(fn({ contentUri: 'content://x/8' }, 'ringtone')).toBe(false);
+    expect(fn({ contentUri: 'content://x/7' }, 'alarm')).toBe(false);
   });
 });

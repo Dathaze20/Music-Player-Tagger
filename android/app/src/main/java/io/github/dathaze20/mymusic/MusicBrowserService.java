@@ -1,7 +1,10 @@
 package io.github.dathaze20.mymusic;
 
+import android.app.PendingIntent;
+import android.content.Intent;
 import android.media.browse.MediaBrowser;
 import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.Bundle;
 import android.service.media.MediaBrowserService;
 
@@ -41,10 +44,37 @@ public class MusicBrowserService extends MediaBrowserService {
         super.onCreate();
         try {
             session = new MediaSession(this, "MyMusicVoice");
+
+            // Tapping what the assistant or the car shows has to reach the
+            // app, and this is also the sanctioned way for the app to be
+            // brought up by a voice request: the caller launches this, from
+            // the foreground, where an activity launch is allowed. A service
+            // starting an activity itself is blocked on Android 10 and up,
+            // and the documentation says a media browser service should
+            // never try.
+            Intent open = new Intent(this, MainActivity.class);
+            open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            session.setSessionActivity(PendingIntent.getActivity(
+                this, 2100, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+
             session.setCallback(new MediaSession.Callback() {
                 @Override
                 public void onPlayFromSearch(String query, Bundle extras) {
                     VoiceSearch.openAppWith(getApplicationContext(), query);
+                }
+
+                @Override
+                public void onPrepareFromSearch(String query, Bundle extras) {
+                    // The assistant calls prepare before it finishes speaking
+                    // and play straight after. Parking here means the words
+                    // are already waiting by the time the app comes up.
+                    VoiceSearch.park(query == null ? "" : query);
+                }
+
+                @Override
+                public void onPrepare() {
+                    VoiceSearch.park("");
                 }
 
                 @Override
@@ -59,6 +89,21 @@ public class MusicBrowserService extends MediaBrowserService {
                     VoiceSearch.openAppWith(getApplicationContext(), "");
                 }
             });
+
+            // Without this the session advertises nothing, and a caller
+            // deciding which installed app can answer "play X" reads that as
+            // "cannot". It has to be set before the first command arrives,
+            // not when playback starts — there is no playback here to wait
+            // for. Leaving it out is why the first attempt at this went to
+            // another app instead.
+            session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY
+                          | PlaybackState.ACTION_PLAY_FROM_SEARCH
+                          | PlaybackState.ACTION_PREPARE
+                          | PlaybackState.ACTION_PREPARE_FROM_SEARCH
+                          | PlaybackState.ACTION_PLAY_PAUSE)
+                .setState(PlaybackState.STATE_NONE, 0, 0f)
+                .build());
             // Never marked active: PlaybackService's session is the one that
             // should answer a headset button, and two active sessions would
             // race for it. A transport command sent to this one by a

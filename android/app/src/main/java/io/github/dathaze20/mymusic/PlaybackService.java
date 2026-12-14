@@ -19,6 +19,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -54,6 +55,7 @@ public class PlaybackService extends Service {
     private static final String ACTION_NEXT       = "io.github.dathaze20.mymusic.ACTION_NEXT";
     private static final String ACTION_CLOSE      = "io.github.dathaze20.mymusic.ACTION_CLOSE";
     static final String         ACTION_SEEK       = "io.github.dathaze20.mymusic.ACTION_SEEK";
+    static final String         ACTION_VOICE_SEARCH = "io.github.dathaze20.mymusic.ACTION_VOICE_SEARCH";
     static final String         ACTION_RESUME     = "io.github.dathaze20.mymusic.ACTION_RESUME";
     static final String         ACTION_NOISY_PAUSE = "io.github.dathaze20.mymusic.ACTION_NOISY_PAUSE";
     static final String         EXTRA_SEEK_MS     = "seek_ms";
@@ -336,6 +338,21 @@ public class PlaybackService extends Service {
                 @Override public void onSkipToNext()     { broadcast(ACTION_NEXT); }
                 @Override public void onSkipToPrevious() { broadcast(ACTION_PREV); }
                 @Override public void onStop()           { broadcast(ACTION_CLOSE); }
+                // A spoken request while music is already playing reaches
+                // this session, not the browser service's: this is the
+                // active one. Same parking, so the page handles it the one
+                // way wherever it came from.
+                @Override public void onPlayFromSearch(String query, Bundle extras) {
+                    try {
+                        VoiceSearch.park(query == null ? "" : query);
+                        Intent vi = new Intent(ACTION_VOICE_SEARCH);
+                        vi.setPackage(getPackageName());
+                        sendBroadcast(vi);
+                    } catch (Exception ignored) {}
+                }
+                @Override public void onPrepareFromSearch(String query, Bundle extras) {
+                    try { VoiceSearch.park(query == null ? "" : query); } catch (Exception ignored) {}
+                }
                 @Override public void onSeekTo(long pos) {
                     Intent si = new Intent(ACTION_SEEK);
                     si.setPackage(getPackageName());
@@ -378,6 +395,11 @@ public class PlaybackService extends Service {
         if (mediaSession == null) return;
         try {
             long actions = PlaybackState.ACTION_PLAY
+                         // Advertised, or a caller deciding which installed
+                         // app can answer "play X" reads the silence as
+                         // "cannot".
+                         | PlaybackState.ACTION_PLAY_FROM_SEARCH
+                         | PlaybackState.ACTION_PREPARE_FROM_SEARCH
                          | PlaybackState.ACTION_PAUSE
                          | PlaybackState.ACTION_SKIP_TO_NEXT
                          | PlaybackState.ACTION_SKIP_TO_PREVIOUS

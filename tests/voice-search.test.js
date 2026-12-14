@@ -350,3 +350,70 @@ describe('the native side', () => {
     expect(extract('checkPendingVoiceSearch')).toMatch(/if \(res && res\.query\) voicePlay/);
   });
 });
+
+describe('the session says what it can do', () => {
+  // The first version of this set a callback and nothing else. A caller
+  // deciding which installed app can answer "play X" reads a session that
+  // advertises no actions as one that cannot, so it was skipped in favour of
+  // another app — which is exactly what happened on the first phone test.
+  // Google's own guidance: "The Assistant expects your media app to set the
+  // playback actions before the Assistant sends the first playback command."
+  const svc = () => JAVA('MusicBrowserService.java');
+  const play = () => JAVA('PlaybackService.java');
+
+  it('advertises play-from-search before any command can arrive', () => {
+    expect(svc()).toMatch(/setPlaybackState[\s\S]{0,400}ACTION_PLAY_FROM_SEARCH/);
+    // set in onCreate, not when something starts playing — there is no
+    // playback in this service to wait for
+    const create = svc().slice(svc().indexOf('public void onCreate'), svc().indexOf('public void onDestroy'));
+    expect(create).toMatch(/setPlaybackState/);
+  });
+
+  it('advertises the prepare actions the assistant calls first', () => {
+    expect(svc()).toMatch(/ACTION_PREPARE_FROM_SEARCH/);
+    expect(svc()).toMatch(/onPrepareFromSearch/);
+  });
+
+  it('parks the words on prepare, which lands before play', () => {
+    expect(svc()).toMatch(/onPrepareFromSearch[\s\S]{0,400}VoiceSearch\.park/);
+  });
+
+  it('gives the session an activity to launch, rather than launching one itself', () => {
+    // A service starting an activity is blocked on Android 10+, and the
+    // documentation says a media browser service should never try. The
+    // caller launches this instead, from the foreground, where it is allowed.
+    expect(svc()).toMatch(/setSessionActivity\(PendingIntent\.getActivity/);
+  });
+
+  it('uses an immutable pending intent, as required since Android 12', () => {
+    expect(svc()).toMatch(/FLAG_IMMUTABLE/);
+  });
+
+  it('does not collide with the playback session\'s pending intent request code', () => {
+    const a = svc().match(/getActivity\(\s*this,\s*(\d+)/)[1];
+    const b = play().match(/PendingIntent\.getActivity\(this,\s*(\d+)/)[1];
+    expect(a).not.toBe(b);
+  });
+
+  it('lets the playing session answer a spoken request too', () => {
+    // When music is already playing, that session is the active one and is
+    // where a transport command lands — not the browser service's.
+    expect(play()).toMatch(/ACTION_PLAY_FROM_SEARCH/);
+    expect(play()).toMatch(/onPlayFromSearch[\s\S]{0,300}VoiceSearch\.park/);
+  });
+
+  it('routes that through the same door a cold start uses', () => {
+    expect(play()).toMatch(/ACTION_VOICE_SEARCH/);
+    const plugin = JAVA('MediaStorePlugin.java');
+    expect(plugin).toMatch(/filter\.addAction\(ACTION_VOICE_SEARCH\)/);
+    expect(plugin).toMatch(/ACTION_VOICE_SEARCH\.equals\(action\)[\s\S]{0,900}mymusicVoiceSearch/);
+  });
+
+  it('does not push the words through that broadcast', () => {
+    // The broadcast only says "come and get it"; the words are already
+    // parked. Carrying them twice is how one request plays twice.
+    const branch = JAVA('MediaStorePlugin.java');
+    const i = branch.indexOf('ACTION_VOICE_SEARCH.equals(action)');
+    expect(branch.slice(i, i + 600)).not.toMatch(/getStringExtra/);
+  });
+});
