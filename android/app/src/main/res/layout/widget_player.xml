@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home-screen widget.
+     RemoteViews only renders a short list of view types, so this stays to
+     LinearLayout, TextView and ImageView on purpose — no ConstraintLayout,
+     no custom views, nothing that would silently fail to inflate on a
+     launcher that is not the one it was written against. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="10dp">
+
+    <ImageView
+        android:id="@+id/widgetArt"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:background="@drawable/widget_art_bg"
+        android:contentDescription="Album art"
+        android:scaleType="centerCrop" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="6dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widgetTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="My Music"
+            android:textColor="#E8EAF0"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widgetArtist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Tap to open"
+            android:textColor="#8890A0"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/widgetPrev"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:contentDescription="Previous"
+        android:padding="8dp"
+        android:src="@android:drawable/ic_media_previous" />
+
+    <ImageView
+        android:id="@+id/widgetPlay"
+        android:layout_width="46dp"
+        android:layout_height="46dp"
+        android:contentDescription="Play or pause"
+        android:padding="7dp"
+        android:src="@android:drawable/ic_media_play" />
+
+    <ImageView
+        android:id="@+id/widgetNext"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:contentDescription="Next"
+        android:padding="8dp"
+        android:src="@android:drawable/ic_media_next" />
+</LinearLayout>

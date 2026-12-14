@@ -9,21 +9,29 @@ the commit subjects since the previous tag.
 
 ## v1.9.26
 
-A sleep timer, and a volume boost that evens out a mixed library.
+A sleep timer, a volume boost, a ringtone trimmer and a home-screen widget.
 
 - **Sleep timer.** In the Now Playing menu: 15, 30, 45 or 60 minutes, or stop
   at the end of this track. It fades out over eight seconds rather than
   cutting off, so it does not wake you with the silence. The menu shows how
-  long is left, and the countdown works to a fixed time rather than ticking,
-  so the phone going to sleep cannot stretch it.
-- **Volume boost.** Also in the Now Playing menu: Off, Low (+4dB), Medium
-  (+8dB) or High (+12dB). A library built from many sources is not mastered to
-  one level, and the gap is loudest at night. Rather than measuring 15,000
-  files and turning the loud ones down, this lifts everything and caps what
-  comes out: quiet tracks climb the full amount, loud ones run into the
-  ceiling and stop. Measured, the gap between a quiet and a loud track closes
-  from 6.5x to 1.8x, and nothing clips — the worst case tested peaks at 0.93
-  of full scale.
+  long is left, and it counts to a fixed time rather than ticking, so the
+  phone going to sleep cannot stretch it.
+- **Volume boost.** Off, Low, Medium or High, also in the Now Playing menu. A
+  library built from many sources is not mastered to one level. Rather than
+  measuring every file and turning the loud ones down, this lifts everything
+  and caps what comes out: quiet tracks climb the full amount, loud ones run
+  into the ceiling and stop. Measured, the gap between a quiet and a loud
+  track closes from 6.5x to 1.8x, and nothing clips.
+- **Pick the part of the song you want as a ringtone.** "Use as ringtone",
+  notification or alarm now opens the song's waveform with a handle at each
+  end. Drag the start, drag the end if you want one other than thirty seconds
+  later, hear just that piece, save. It writes the clip as its own file, so
+  your song is untouched and stays in your library — and the clip turns up in
+  Android's own ringtone list under its name. "Whole song" is still one tap.
+- **Home-screen widget.** Cover, title, artist and play/previous/next. While
+  music is loaded the buttons work without opening the app; when nothing is
+  playing it says "Tap to open" instead of showing buttons that would do
+  nothing.
 
 ## v1.9.25
 

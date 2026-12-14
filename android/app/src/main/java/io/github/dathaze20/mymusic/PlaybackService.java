@@ -266,6 +266,11 @@ public class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         isRunning = false;
+        // Before anything else is torn down: the widget's transport buttons
+        // are only answered while this service is alive, so it has to drop
+        // back to its "tap to open" face now rather than show controls that
+        // have nothing left to control.
+        try { MusicWidget.publishIdle(getApplicationContext()); } catch (Exception ignored) {}
         stopResumeWatch();
         if (noisyReceiver != null) {
             try { unregisterReceiver(noisyReceiver); } catch (Exception ignored) {}
@@ -501,5 +506,12 @@ public class PlaybackService extends Service {
         } catch (Exception e) {
             Log.e(TAG, "startForeground failed: " + e.getMessage(), e);
         }
+
+        // The home-screen widget shows this same state. Updated from here, in
+        // the same pass, so the two can never disagree about what is playing.
+        // It swallows its own failures: a launcher that will not take the
+        // update must not bring playback down with it.
+        MusicWidget.publish(getApplicationContext(),
+            title.isEmpty() ? "My Music" : title, sub, artBmp, playing);
     }
 }
