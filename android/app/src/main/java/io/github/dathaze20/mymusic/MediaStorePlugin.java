@@ -701,6 +701,13 @@ public class MediaStorePlugin extends Plugin {
                 ret.put("found", true);
                 ret.put("width", outW);
                 ret.put("height", outH);
+                // The shape it arrived in, before anything was cut off it.
+                // Squaring a picture that was not square takes a slice off
+                // each side, and the sides of a cover are where the corner
+                // marks live — the parental advisory logo above all. The
+                // caller needs to know that happened so it can say so.
+                ret.put("srcWidth", bounds.outWidth);
+                ret.put("srcHeight", bounds.outHeight);
                 ret.put("data", "data:image/jpeg;base64,"
                     + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
                 call.setKeepAlive(false);

@@ -6846,7 +6846,10 @@ function lookupCoverArt(song) {
       if (i >= tries.length) return Promise.resolve(null);
       return NativeBridge.fetchImage(tries[i], COVER_ART_SIZE).then(function(res) {
         if (res && res.found && res.data) {
-          return { data: res.data, title: ids.title, width: res.width || 0 };
+          return {
+            data: res.data, title: ids.title, width: res.width || 0,
+            srcWidth: res.srcWidth || 0, srcHeight: res.srcHeight || 0
+          };
         }
         return attempt(i + 1);
       }, function() { return attempt(i + 1); });
@@ -6893,6 +6896,29 @@ function openCoverArtMenu(song, opts) {
           // size is the one thing that says whether this is worth keeping, and
           // guessing from a 120px preview tile is no way to judge it.
           var px = found.width ? found.width + 'px' : '';
+
+          // A cover is square. One that is not is somebody's scan with extra
+          // around it, and squaring it takes a slice off each side — which is
+          // exactly where a parental advisory mark sits. Ask before cutting
+          // anything, rather than quietly handing back a cover with a corner
+          // missing. A percent or two is scanning slop, not lost artwork.
+          if (found.srcWidth && found.srcHeight) {
+            var longest = Math.max(found.srcWidth, found.srcHeight);
+            var shortest = Math.min(found.srcWidth, found.srcHeight);
+            if (longest - shortest > longest * 0.02) {
+              var cut = Math.round((1 - shortest / longest) * 100);
+              if (!confirm('The archive\'s copy of this one is not square — it is '
+                         + found.srcWidth + ' by ' + found.srcHeight + '.\n\n'
+                         + 'Making it fit would cut about ' + cut
+                         + '% off the sides, which can take the parental advisory '
+                         + 'mark or anything else in a corner with it.\n\n'
+                         + 'Use it anyway?\n\n'
+                         + 'Cancel to search the web for a square one instead.')) {
+                searchCoverArtOnWeb(song);
+                return;
+              }
+            }
+          }
           if (opts.hasArt && opts.hasArt()
               && !confirm('There is already a cover here.\n\n'
                         + (px ? 'The one just found is ' + px + '.\n\n' : '')
@@ -7889,13 +7915,18 @@ var _artPickPreviewEl = null;
       var raw = ev.target.result;
       var img2 = new Image();
       img2.onload = function() {
-        var sz = 512;
+        // The same number a found cover is stored at, so a cover chosen from
+        // the phone and a cover found on the archive are the same size and the
+        // same quality and cannot look out of place beside each other. 512 was
+        // below the 600 the big now-playing view asks for, so a picked cover
+        // was being enlarged for that one screen and going soft in it.
+        var sz = COVER_ART_SIZE;
         var canvas2 = document.createElement('canvas');
         canvas2.width = sz; canvas2.height = sz;
         var ctx2 = canvas2.getContext('2d');
         var min = Math.min(img2.width, img2.height);
         ctx2.drawImage(img2, (img2.width - min) / 2, (img2.height - min) / 2, min, min, 0, 0, sz, sz);
-        var b64 = canvas2.toDataURL('image/jpeg', 0.85);
+        var b64 = canvas2.toDataURL('image/jpeg', 0.92);
         _pendingArtBase64 = b64;
         var el = _artPickPreviewEl || document.getElementById('editArtPreview') || document.getElementById('bEditArtPreview');
         if (el) el.innerHTML = '<img src="' + b64 + '" style="width:100%;height:100%;object-fit:cover;">';
