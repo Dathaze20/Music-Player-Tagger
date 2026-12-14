@@ -282,17 +282,65 @@ describe('finding the cover', () => {
 });
 
 describe('existing art is never replaced silently', () => {
-  it('the editor confirms before overwriting a cover it found', () => {
-    expect(SRC).toMatch(/function confirmReplaceArt\(\)/);
-    expect(SRC).toMatch(/if \(!confirmReplaceArt\(\)\) return;/);
+  it('the menu confirms before overwriting a cover it found', () => {
+    const menu = extract('openCoverArtMenu');
+    expect(menu).toMatch(/opts\.hasArt && opts\.hasArt\(\)/);
+    expect(menu).toMatch(/Replace it with the one just found\?/);
+    // The confirm has to gate the apply, not merely appear near it.
+    expect(menu).toMatch(/!confirm\([\s\S]*?\)\) return;\s*opts\.apply/);
   });
 
-  it('it counts embedded art and a picked file as art already there', () => {
+  it('the per-song editor counts embedded art and a picked file', () => {
     const fn = SRC.slice(SRC.indexOf('function hasArtAlready()'));
     const body = fn.slice(0, fn.indexOf('\n  }') + 4);
     expect(body).toMatch(/pendingArt/);
     expect(body).toMatch(/song\.art/);
     expect(body).toMatch(/albumArtUri/);
+  });
+
+  it('every editor tells the menu whether art is already there', () => {
+    // Three callers, each passing an options object with hasArt in it.
+    const calls = [...SRC.matchAll(/openCoverArtMenu\((\w+), \{/g)];
+    expect(calls.length).toBe(3);
+    calls.forEach(m => {
+      const opts = SRC.slice(m.index, m.index + 600);
+      expect(opts, `caller at ${m[1]} passes no hasArt`).toMatch(/hasArt:/);
+      expect(opts).toMatch(/apply:/);
+      expect(opts).toMatch(/choosePhoto:/);
+    });
+  });
+});
+
+describe('all three editors offer the menu', () => {
+  // The first version of this wired only the per-song editor, so the album
+  // editor — the likeliest place to want an album cover — still went straight
+  // to the photo picker and the feature looked missing.
+  const pencils = ['teArtPencil', 'editArtPenBtn', 'bEditArtPenBtn'];
+
+  pencils.forEach(id => {
+    it(`${id} opens the cover art menu`, () => {
+      const at = SRC.indexOf(`document.getElementById('${id}').onclick`);
+      expect(at, `${id} has no click handler`).toBeGreaterThan(-1);
+      const handler = SRC.slice(at, at + 700);
+      expect(handler).toMatch(/openCoverArtMenu\(/);
+    });
+  });
+
+  it('no pencil goes straight to the file picker any more', () => {
+    pencils.forEach(id => {
+      const at = SRC.indexOf(`document.getElementById('${id}').onclick`);
+      const handler = SRC.slice(at, at + 200);
+      // _pickArt still exists and is reached through "Choose from phone";
+      // what must not happen is the pencil calling it as its whole body.
+      expect(handler).not.toMatch(/onclick = function\(\) \{\s*_pickArt\(/);
+    });
+  });
+
+  it('a found cover is applied the same way a picked file is', () => {
+    expect(SRC).toMatch(/function _applyPickedArt\(dataUrl, previewEl\)/);
+    const fn = extract('_applyPickedArt');
+    expect(fn).toMatch(/_pendingArtBase64 = dataUrl/);
+    expect(fn).toMatch(/editArtPreview|bEditArtPreview/);
   });
 
   it('cover art is kept out of AI Fill', () => {

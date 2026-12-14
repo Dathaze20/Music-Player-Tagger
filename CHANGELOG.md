@@ -7,6 +7,26 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.18
+
+Fixes the cover art menu not appearing where most people would look for it, and
+makes AI Fill easier to spot.
+
+- **The pencil offers the cover art choices in every editor now.** In v1.9.17
+  only the single-song tag editor had them. Editing a whole album, or a
+  selection of songs, still went straight to the photo picker as before — and
+  the album editor is the obvious place to want an album cover, so it looked
+  like the feature had not shipped at all. All three offer the same three
+  choices, and a cover found there is applied exactly the way a picked file is
+- **AI Fill glows when it has something to offer.** The button never stood out
+  against everything else in the editor. Now a slowly turning colour ring sits
+  around it whenever the song is missing an artist, album, album artist, year
+  or genre — including the "Unknown Artist" that Android puts in for an
+  untagged file. Nothing about the button changes, only how it looks, and it
+  goes quiet on a song whose tags are already complete, so the glow always
+  means there is something there to fill. It holds still if your phone is set
+  to reduce motion
+
 ## v1.9.17
 
 One "Allow" for a whole album instead of one per song, two new ways to get a
