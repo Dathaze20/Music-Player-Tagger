@@ -194,7 +194,7 @@ describe('finding the cover', () => {
     return load(['_coverArtIds', 'lookupCoverArt'], {
       NativeBridge: { isNative: () => true, fetchImage },
       _mbFetch: mb,
-      COVER_ART_SIZE: 600,
+      COVER_ART_SIZE: 1200,
       showToast: () => {},
     });
   }
@@ -212,7 +212,50 @@ describe('finding the cover', () => {
     const got = await lookupCoverArt({ artist: 'Nas', album: 'Illmatic' });
     expect(got.data).toBe('data:image/jpeg;base64,AAA');
     expect(fetchImage.mock.calls[0][0]).toContain(RG);
-    expect(fetchImage.mock.calls[0][0]).toContain('/front-600');
+    expect(fetchImage.mock.calls[0][0]).toContain('/front-1200');
+  });
+
+  // The archive knows three sizes: 250, 500 and 1200. Any other number is not
+  // an error — it quietly serves the raw upload instead, which is routinely
+  // smaller, softer and the wrong shape. This asked for 600 for two releases.
+  it('only ever asks for a size the archive actually generates', async () => {
+    const fetchImage = vi.fn(() => Promise.resolve({ found: false }));
+    const { lookupCoverArt } = setup({ mb: () => Promise.resolve(hit), fetchImage });
+    await lookupCoverArt({ artist: 'Nas', album: 'Illmatic' });
+    expect(fetchImage.mock.calls.length).toBeGreaterThan(0);
+    for (const [url] of fetchImage.mock.calls) {
+      const sized = url.match(/\/front-(\d+)$/);
+      if (sized) expect([250, 500, 1200]).toContain(Number(sized[1]));
+    }
+  });
+
+  // The test above injects COVER_ART_SIZE, so it would pass with any value
+  // baked into app.js. This one reads the real one.
+  it('the size app.js is actually built around is one of those three', () => {
+    const m = SRC.match(/var COVER_ART_SIZE = (\d+);/);
+    expect(m, 'app.js no longer defines COVER_ART_SIZE').toBeTruthy();
+    expect([250, 500, 1200]).toContain(Number(m[1]));
+  });
+
+  it('asks for a real size before falling back to the raw upload', async () => {
+    const fetchImage = vi.fn(() => Promise.resolve({ found: false }));
+    const { lookupCoverArt } = setup({ mb: () => Promise.resolve(hit), fetchImage });
+    await lookupCoverArt({ artist: 'Nas', album: 'Illmatic' });
+    const urls = fetchImage.mock.calls.map(c => c[0]);
+    const lastSized = urls.map(u => /\/front-\d+$/.test(u)).lastIndexOf(true);
+    const firstRaw = urls.map(u => /\/front$/.test(u)).indexOf(true);
+    expect(firstRaw, 'the original is never tried at all').toBeGreaterThan(-1);
+    expect(firstRaw).toBeGreaterThan(lastSized);
+  });
+
+  it('asks for the full 1200 to be kept, not a smaller copy of it', async () => {
+    const fetchImage = vi.fn(() => Promise.resolve({ found: true, data: 'data:image/jpeg;base64,AAA' }));
+    const { lookupCoverArt } = setup({ mb: () => Promise.resolve(hit), fetchImage });
+    await lookupCoverArt({ artist: 'Nas', album: 'Illmatic' });
+    // Second argument is the size the plugin squares and scales to. Asking the
+    // archive for 1200 and then storing 600 would throw the half of it away
+    // that was the point of asking.
+    expect(fetchImage.mock.calls[0][1]).toBe(1200);
   });
 
   it('falls back to the individual release when the group has none', async () => {
@@ -278,6 +321,56 @@ describe('finding the cover', () => {
     });
     await expect(lookupCoverArt({ artist: 'Nas', album: 'Illmatic' }))
       .resolves.toBe(null);
+  });
+});
+
+// What the archive holds for a record is whatever somebody uploaded, and for
+// some records that is a small soft scan. The size is the only thing that says
+// whether it is worth keeping, and a 120px preview tile cannot show it.
+describe('saying how good the cover actually is', () => {
+  const found = {
+    releases: [{
+      id: 'rel-1', title: 'Illmatic', score: 100,
+      'release-group': { id: '28298e2c-4d70-3eed-a0f5-a3280c662b3d' },
+    }],
+  };
+  const lookup = fetchImage => load(['_coverArtIds', 'lookupCoverArt'], {
+    NativeBridge: { isNative: () => true, fetchImage },
+    _mbFetch: () => Promise.resolve(found),
+    COVER_ART_SIZE: 1200,
+    showToast: () => {},
+  }).lookupCoverArt;
+
+  it('carries the size back from the plugin', async () => {
+    const got = await lookup(() => Promise.resolve({
+      found: true, data: 'data:image/jpeg;base64,AAA', width: 1200, height: 1200,
+    }))({ artist: 'Nas', album: 'Illmatic' });
+    expect(got.width).toBe(1200);
+  });
+
+  it('does not invent a size when the plugin reports none', async () => {
+    const got = await lookup(() => Promise.resolve({
+      found: true, data: 'data:image/jpeg;base64,AAA',
+    }))({ artist: 'Nas', album: 'Illmatic' });
+    expect(got.width).toBe(0);
+  });
+
+  it('offers the web search when what it found is too small to be worth it', () => {
+    const menu = extract('openCoverArtMenu');
+    expect(menu).toMatch(/found\.width < 500/);
+    // Applied first, then the offer: a soft cover still beats none, so the
+    // offer must not be a gate on keeping it.
+    const apply = menu.indexOf('opts.apply(found.data)');
+    const warn = menu.indexOf('found.width < 500');
+    expect(apply).toBeGreaterThan(-1);
+    expect(warn).toBeGreaterThan(apply);
+    expect(menu.slice(warn)).toMatch(/searchCoverArtOnWeb\(song\)/);
+  });
+
+  it('puts the size in front of the replace decision too', () => {
+    const menu = extract('openCoverArtMenu');
+    const confirmAt = menu.indexOf('Replace it with the one just found?');
+    expect(menu.slice(0, confirmAt)).toMatch(/px/);
   });
 });
 
@@ -352,6 +445,20 @@ describe('all three editors offer the menu', () => {
   });
 });
 
+// The body of fetchImage(), brace-matched, so the assertions below cannot be
+// satisfied by something written in a neighbouring method.
+function javaBody(name) {
+  const start = JAVA.indexOf(`public void ${name}(PluginCall call)`);
+  if (start < 0) throw new Error(`MediaStorePlugin no longer defines ${name}`);
+  let depth = 0;
+  for (let i = JAVA.indexOf('{', start); i < JAVA.length; i++) {
+    if (JAVA[i] === '{') depth++;
+    else if (JAVA[i] === '}' && --depth === 0) return JAVA.slice(start, i + 1);
+  }
+  throw new Error(`could not find the end of ${name}()`);
+}
+const fetchImageBody = () => javaBody('fetchImage');
+
 describe('the native side', () => {
   it('fetches the image natively, where no CORS policy applies', () => {
     expect(JAVA).toMatch(/public void fetchImage\(PluginCall call\)/);
@@ -379,6 +486,62 @@ describe('the native side', () => {
   it('caps the download so a huge file cannot be decoded blind', () => {
     expect(JAVA).toMatch(/MAX_BYTES/);
     expect(JAVA).toMatch(/that image is too large/);
+  });
+
+  // The shipped v1.9.18 squared the picture only when it was bigger than the
+  // size asked for. Anything smaller — which, asking the archive for a size it
+  // does not generate, was most of them — was stored at whatever shape it
+  // arrived in, and a cover wider than it is tall then gets cropped by the
+  // layout at display time, with its own title sliced off the edge.
+  it('squares every picture, not only the oversized ones', () => {
+    const body = fetchImageBody();
+    expect(body).toMatch(/if \(w != h\)/);
+    expect(body).not.toMatch(/if \(w > reqSize \|\| h > reqSize\)/);
+    // The crop must not sit inside any size test.
+    const crop = body.indexOf('createBitmap(');
+    const guard = body.lastIndexOf('if (', crop);
+    expect(body.slice(guard, crop)).not.toMatch(/reqSize/);
+  });
+
+  it('never enlarges a small scan', () => {
+    const body = fetchImageBody();
+    const scale = body.indexOf('createScaledBitmap(');
+    expect(scale).toBeGreaterThan(-1);
+    const guard = body.lastIndexOf('if (', scale);
+    expect(body.slice(guard, scale)).toMatch(/min > reqSize/);
+  });
+
+  it('decodes big originals down rather than whole', () => {
+    const body = fetchImageBody();
+    expect(body).toMatch(/inJustDecodeBounds/);
+    expect(body).toMatch(/inSampleSize/);
+  });
+
+  it('keeps enough quality to be worth the download', () => {
+    const body = fetchImageBody();
+    const q = body.match(/CompressFormat\.JPEG, (\d+)/);
+    expect(q, 'fetchImage no longer compresses to JPEG').toBeTruthy();
+    expect(Number(q[1])).toBeGreaterThanOrEqual(92);
+  });
+
+  it('accepts the full 1200 the lookup asks for', () => {
+    const body = fetchImageBody();
+    const clamp = body.match(/Math\.min\((\d+), call\.getInt\("size"/);
+    expect(clamp, 'fetchImage no longer clamps the requested size').toBeTruthy();
+    expect(Number(clamp[1])).toBeGreaterThanOrEqual(1200);
+  });
+
+  // Reading art back for display scaled straight to a square, which stretches
+  // anything that is not already one — so a cover wider than it was tall came
+  // out squeezed upwards and soft rather than simply cropped. This is the path
+  // every piece of embedded art takes, including art other taggers wrote.
+  it('crops embedded art to square rather than stretching it', () => {
+    const body = javaBody('readAlbumArt');
+    expect(body).toMatch(/if \(bw != bh\)/);
+    const crop = body.indexOf('createBitmap(');
+    const scale = body.indexOf('createScaledBitmap(');
+    expect(crop, 'readAlbumArt never crops').toBeGreaterThan(-1);
+    expect(scale).toBeGreaterThan(crop);
   });
 
   it('stays on https through every hop', () => {

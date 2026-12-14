@@ -6762,7 +6762,10 @@ function lookupMusicBrainz(song) {
 // artwork uploaded. So the miss is expected, it is not a fault, and what
 // happens next matters as much as the lookup: see searchCoverArtOnWeb.
 
-var COVER_ART_SIZE = 600;
+// 1200 is the largest the Cover Art Archive generates, and picked files are
+// squared to 512, so a found cover is now the sharpest art in the library
+// rather than the softest.
+var COVER_ART_SIZE = 1200;
 
 /**
  * The MusicBrainz ids for a song's release, or null.
@@ -6821,15 +6824,30 @@ function lookupCoverArt(song) {
     // particular pressing of it, so it carries the cover people picture when
     // they think of the album. The individual release is the fallback, and is
     // where a cover lives when only one pressing has artwork.
+    var bases = [];
+    if (ids.group)   bases.push('https://coverartarchive.org/release-group/' + ids.group);
+    if (ids.release) bases.push('https://coverartarchive.org/release/' + ids.release);
+    if (!bases.length) return null;
+
+    // The archive only knows three thumbnail sizes: 250, 500 and 1200. Ask it
+    // for any other number — this asked for 600 — and it does not complain, it
+    // quietly serves the raw file somebody uploaded instead. That original is
+    // routinely *worse* than the thumbnails made from it: for Donell Jones'
+    // "My Heart" it is 35 KB against 58 KB for the 1200, and it is whatever
+    // shape the uploader's scan happened to be. So ask for a size that exists.
     var tries = [];
-    if (ids.group)   tries.push('https://coverartarchive.org/release-group/' + ids.group + '/front-' + COVER_ART_SIZE);
-    if (ids.release) tries.push('https://coverartarchive.org/release/' + ids.release + '/front-' + COVER_ART_SIZE);
-    if (!tries.length) return null;
+    var b;
+    for (b = 0; b < bases.length; b++) tries.push(bases[b] + '/front-1200');
+    // Only once both have come back empty is the original worth a look: a few
+    // records predate the archive's thumbnailing and have nothing else.
+    for (b = 0; b < bases.length; b++) tries.push(bases[b] + '/front');
 
     function attempt(i) {
       if (i >= tries.length) return Promise.resolve(null);
       return NativeBridge.fetchImage(tries[i], COVER_ART_SIZE).then(function(res) {
-        if (res && res.found && res.data) return { data: res.data, title: ids.title };
+        if (res && res.found && res.data) {
+          return { data: res.data, title: ids.title, width: res.width || 0 };
+        }
         return attempt(i + 1);
       }, function() { return attempt(i + 1); });
     }
@@ -6870,11 +6888,27 @@ function openCoverArtMenu(song, opts) {
             }
             return;
           }
+          // Say how big it is. What the archive holds for a record is whatever
+          // somebody uploaded, and for some it is a small soft scan — so the
+          // size is the one thing that says whether this is worth keeping, and
+          // guessing from a 120px preview tile is no way to judge it.
+          var px = found.width ? found.width + 'px' : '';
           if (opts.hasArt && opts.hasArt()
               && !confirm('There is already a cover here.\n\n'
+                        + (px ? 'The one just found is ' + px + '.\n\n' : '')
                         + 'Replace it with the one just found?')) return;
           opts.apply(found.data);
-          showToast('Cover found — Save to keep it', 3000);
+          if (found.width && found.width < 500) {
+            // Low enough that it will look soft on a phone screen. Applied all
+            // the same — it may still beat nothing — but the better route is
+            // offered rather than left to be discovered.
+            if (confirm('Applied, but it is only ' + px + ' and will look soft.\n\n'
+                      + 'Search the web for a sharper one?')) {
+              searchCoverArtOnWeb(song);
+            }
+            return;
+          }
+          showToast('Cover found' + (px ? ' (' + px + ')' : '') + ' — Save to keep it', 3000);
         });
       }
     });
