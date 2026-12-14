@@ -45,6 +45,26 @@
             android:foregroundServiceType="mediaPlayback"
             android:exported="false" />
 
+        <!--
+          The door Google Assistant and Android Auto knock on. Neither sends
+          an app a command directly: they look for an installed app that
+          publishes a service of this type. That search is of what is on the
+          phone, so a sideloaded build is found exactly like a store one, and
+          there is nothing to register anywhere.
+
+          Exported because the whole point is that another process connects
+          to it. All it can be asked to do is open the app in front of
+          whoever is holding the phone — it exposes no library and plays
+          nothing by itself.
+        -->
+        <service
+            android:name=".MusicBrowserService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
@@ -56,6 +76,16 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+              "Hey Google, play X from My Music". The assistant hands over
+              words and nothing else; the page does the matching, because the
+              library it would have to search lives there.
+            -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
         </activity>

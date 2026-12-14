@@ -2115,6 +2115,22 @@ public class MediaStorePlugin extends Plugin {
         }
     }
 
+    /**
+     * Hand over a spoken request, once.
+     *
+     * The page asks for this when it has finished loading the library, and
+     * again whenever the activity nudges it. Taking it clears it, so a
+     * request cannot be played twice by two asks arriving together.
+     */
+    @PluginMethod
+    public void getPendingVoiceSearch(PluginCall call) {
+        String q = VoiceSearch.take();
+        JSObject res = new JSObject();
+        res.put("query", q == null ? "" : q);
+        res.put("had", q != null);
+        call.resolve(res);
+    }
+
     // ─── Putting a ringtone back ────────────────────────────────────────────
     //
     // Setting a ringtone is one tap and is easy to do by accident — the "whole

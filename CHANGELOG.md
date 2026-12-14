@@ -7,6 +7,23 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.28
+
+**"Hey Google, play Stack Bundles from My Music."**
+
+- Say it and the app opens on that artist and starts playing. It works for a
+  song, an artist or an album, and "play Juicy by Biggie" works too. Nothing
+  to set up and nothing to sign in to — Android finds apps that can answer by
+  looking at what is installed on the phone, so this update is the whole of
+  it.
+- It is built to survive what speech recognition does to names. Accents are
+  flattened, numbers are kept, "stackbundles" finds Stack Bundles, "notorious
+  big" finds The Notorious B.I.G., and a song is still found when its title
+  carries a feature credit nobody says out loud. Where nothing is close
+  enough it says so rather than playing something at random.
+- The same plumbing is what Android Auto uses, so the app should now appear
+  there as well.
+
 ## v1.9.27
 
 Three things from using v1.9.26 on a phone.
