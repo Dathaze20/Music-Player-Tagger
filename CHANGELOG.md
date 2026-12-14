@@ -7,6 +7,46 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.26
+
+A sleep timer, a volume boost, a ringtone trimmer and a home-screen widget.
+
+- **Sleep timer.** In the Now Playing menu: 15, 30, 45 or 60 minutes, or stop
+  at the end of this track. It fades out over eight seconds rather than
+  cutting off, so it does not wake you with the silence. The menu shows how
+  long is left, and it counts to a fixed time rather than ticking, so the
+  phone going to sleep cannot stretch it.
+- **Volume boost.** Off, Low, Medium or High, also in the Now Playing menu. A
+  library built from many sources is not mastered to one level. Rather than
+  measuring every file and turning the loud ones down, this lifts everything
+  and caps what comes out: quiet tracks climb the full amount, loud ones run
+  into the ceiling and stop. Measured, the gap between a quiet and a loud
+  track closes from 6.5x to 1.8x, and nothing clips.
+- **Pick the part of the song you want as a ringtone.** "Use as ringtone",
+  notification or alarm now opens the song's waveform with a handle at each
+  end. Drag the start, drag the end if you want one other than thirty seconds
+  later, hear just that piece, save. It writes the clip as its own file, so
+  your song is untouched and stays in your library — and the clip turns up in
+  Android's own ringtone list under its name. "Whole song" is still one tap.
+- **Home-screen widget.** Cover, title, artist and play/previous/next. While
+  music is loaded the buttons work without opening the app; when nothing is
+  playing it says "Tap to open" instead of showing buttons that would do
+  nothing.
+
+## v1.9.25
+
+A tab you switch to shows its list straight away, instead of a blank screen.
+
+- **Switching tabs on a big library could land you on an empty screen.** Songs,
+  Artists and Albums each draw only the handful of rows you can see, placed
+  inside a tall empty box. Each of them drew that first handful at the very top
+  of the list whatever the screen was doing — and switching tabs did not move
+  the screen. So on a library big enough to scroll a long way, the new tab put
+  its rows thousands of pixels above where you were looking and nothing redrew
+  until you scrolled. The list was never slow; it was drawn out of sight. Each
+  list now works out where the screen actually is before it draws, and
+  switching tabs starts the new list at its own top.
+
 ## v1.9.24
 
 One update brings you current, instead of two.

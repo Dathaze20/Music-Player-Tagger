@@ -3821,3 +3821,87 @@ body.cf-ls .app { overflow: visible !important; }
   .upd-nudge, .upd-nudge.is-going, .upd-nudge-icon { animation: none; }
   .upd-nudge:active { transform: none; }
 }
+
+/* ─── Ringtone trimmer ─── */
+.rt-card {
+  position: fixed; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(94vw, 440px);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 18px;
+  z-index: 421;
+  box-shadow: 0 16px 48px rgba(0,0,0,0.6);
+  animation: slideUp 0.28s ease;
+}
+.rt-title { font-size: 17px; font-weight: 700; }
+.rt-song {
+  font-size: 13px; color: var(--text-dim); margin-bottom: 14px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* The handles are positioned against this, so it has to be the thing the
+   canvas exactly fills. */
+.rt-stage {
+  position: relative;
+  height: 100px;
+  background: var(--bg-secondary);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.rt-wave { display: block; width: 100%; height: 100%; }
+.rt-loading {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; color: var(--text-dim);
+}
+.rt-handle {
+  position: absolute; top: 0; bottom: 0;
+  width: 3px;
+  background: var(--primary);
+  margin-left: -1.5px;
+  cursor: ew-resize;
+  touch-action: none;           /* or the page scrolls instead of the handle */
+}
+/* The grab area is far wider than the line, because a 3px target is not a
+   target on a touchscreen. */
+.rt-handle::after {
+  content: '';
+  position: absolute; top: 0; bottom: 0; left: -16px; right: -16px;
+}
+.rt-handle::before {
+  content: '';
+  position: absolute; top: 50%; left: 50%;
+  width: 16px; height: 16px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 10px rgba(0,168,158,0.8);
+}
+.rt-times {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 12px; color: var(--text-dim);
+  margin-top: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.rt-len { color: var(--primary); font-weight: 700; }
+.rt-actions { display: flex; gap: 10px; margin-top: 12px; }
+.rt-actions-main { margin-top: 10px; }
+.rt-btn {
+  flex: 1;
+  padding: 11px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text);
+  font-size: 13.5px; font-weight: 600;
+  cursor: pointer;
+}
+.rt-btn:disabled { opacity: 0.45; cursor: default; }
+.rt-btn:active:not(:disabled) { opacity: 0.8; }
+.rt-ok { background: var(--primary); color: var(--primary-fg); border-color: transparent; }
+.rt-cancel { color: var(--text-dim); }
+
+@media (prefers-reduced-motion: reduce) {
+  .rt-card { animation: none; }
+}

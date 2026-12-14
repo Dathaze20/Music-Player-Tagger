@@ -401,6 +401,18 @@ var NativeBridge = (function() {
     return plugin.setAsRingtone({ contentUri: contentUri, type: type });
   }
 
+  // Writes a trimmed clip as its own file and points Android at it. The clip
+  // is a new file, so unlike setAsRingtone above it is safe to flag as a
+  // ringtone: flagging the user's own song would hide it from the library
+  // scan and it would vanish from My Music.
+  function saveRingtoneClip(base64Wav, name, type) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.saveRingtoneClip) {
+      return Promise.reject(new Error('saveRingtoneClip not available'));
+    }
+    return plugin.saveRingtoneClip({ data: base64Wav, name: name, type: type });
+  }
+
   function openWriteSettingsScreen() {
     var plugin = getPlugin('MediaStore');
     if (!plugin || !plugin.openWriteSettingsScreen) return Promise.resolve();
@@ -451,6 +463,7 @@ var NativeBridge = (function() {
            inspectAudioFile: inspectAudioFile,
            findDeadFiles: findDeadFiles,
            setAsRingtone: setAsRingtone,
+           saveRingtoneClip: saveRingtoneClip,
            openWriteSettingsScreen: openWriteSettingsScreen,
            saveToDownloads: saveToDownloads, readClipboard: readClipboard,
            getAppVersion: getAppVersion, openExternal: openExternal,

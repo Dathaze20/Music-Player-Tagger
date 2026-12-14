@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The card the widget sits on. Matching the app's own card colour rather
+     than going transparent: a transparent widget is unreadable on half the
+     wallpapers people actually use. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#E6222839" />
+    <corners android:radius="18dp" />
+    <stroke android:width="1dp" android:color="#2E3647" />
+</shape>

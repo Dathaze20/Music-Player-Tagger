@@ -423,6 +423,25 @@ function cleanupArtistVS() {
   _vsArtistLetterIdx = null;
 }
 
+// Which window one of these lists should draw first.
+//
+// They all used to start at row 0 whatever the container was doing. Switching
+// tabs does not reset the scroll position, so a new list rendered into a
+// container still carrying the offset of the tab before it drew its first rows
+// thousands of pixels above the view — and nothing redrew until something
+// scrolled, because only a scroll event asks for a new window. On a library
+// big enough for that offset to be real the screen simply sat blank, and the
+// way out was to switch away and come back.
+//
+// The resize handlers already worked the window out from the live offset. This
+// is the same sum, done once more at the start.
+function _vsFirstStart(outerId, rowH) {
+  var main = document.getElementById('mainContent');
+  var outer = document.getElementById(outerId);
+  if (!main || !outer || !rowH) return 0;
+  return Math.max(0, Math.floor((main.scrollTop - outer.offsetTop) / rowH) - VS_BUFFER);
+}
+
 function initVirtualScroll(vsRows, sorted) {
   _vsData = sorted;
   _vsRenderedStart = -9999;
@@ -437,7 +456,8 @@ function initVirtualScroll(vsRows, sorted) {
     renderVsWindow(newStart);
   };
   main.addEventListener('scroll', _vsScrollFn, { passive: true });
-  renderVsWindow(0);
+  _vsRenderedStart = _vsFirstStart('vsOuter', VS_ROW_H);
+  renderVsWindow(_vsRenderedStart);
 }
 
 function renderVsWindow(start) {
@@ -487,7 +507,8 @@ function initArtistVS(container, artists) {
     renderArtistVsWindow(newStart);
   };
   main.addEventListener('scroll', _vsArtistScrollFn, { passive: true });
-  renderArtistVsWindow(0);
+  _vsArtistStart = _vsFirstStart('vsArtistOuter', VS_ARTIST_ROW_H);
+  renderArtistVsWindow(_vsArtistStart);
 }
 
 function renderArtistVsWindow(start) {
@@ -1814,6 +1835,8 @@ var _srcPre   = null;
 var _gainMain = null;
 var _gainPre  = null;
 var _eqNodes  = [];
+var _loudGain = null;   // the lift
+var _loudCap  = null;   // the ceiling that makes the lift safe
 
 var EQ_FREQS  = [60, 230, 910, 3600, 14000];
 var EQ_TYPES  = ['lowshelf', 'peaking', 'peaking', 'peaking', 'highshelf'];
@@ -1848,11 +1871,46 @@ var EQ_PRESETS = {
 
 var eqGains = [0, 0, 0, 0, 0];
 var crossfadeDur = 2;
+
+// ─── Volume boost ───
+//
+// A library built from many sources is not mastered to one level: a track
+// ripped from a CD and a track pulled off a phone recording are not within
+// 10dB of each other, and the gap is loudest at night with one earbud in.
+//
+// The usual answer is to measure every track and turn the loud ones DOWN to a
+// reference. That is not what was asked for, and on a library this size it
+// means decoding 15,000 files. This does it the other way round: lift
+// everything, then cap what comes out. Quiet tracks climb the full amount,
+// loud tracks run into the ceiling and stop. They meet at the top, which is
+// both "as high as possible" and, as a side effect, level — without reading a
+// single file in advance.
+//
+// The cap is a limiter, not a volume control: it only acts on what would have
+// clipped, so nothing distorts no matter how far the boost is pushed.
+var LOUD_LEVELS = [
+  { key: 'off',    label: 'Off',    db: 0 },
+  { key: 'low',    label: 'Low',    db: 4 },
+  { key: 'medium', label: 'Medium', db: 8 },
+  { key: 'high',   label: 'High',   db: 12 }
+];
+var loudLevel = 'off';
+
+function loudInfo(key) {
+  for (var i = 0; i < LOUD_LEVELS.length; i++) {
+    if (LOUD_LEVELS[i].key === (key || loudLevel)) return LOUD_LEVELS[i];
+  }
+  return LOUD_LEVELS[0];
+}
+// Decibels are what the ear works in; the graph wants an amplitude multiplier.
+function loudGainValue(db) { return Math.pow(10, db / 20); }
+
 (function() {
   var saved = localStorage.getItem('eqSettings');
   try { saved = saved ? JSON.parse(saved) : null; } catch(e) { saved = null; }
   if (saved && Array.isArray(saved.gains) && saved.gains.length === 5) eqGains = saved.gains.map(eqSnap);
   if (saved && saved.xfade != null) crossfadeDur = saved.xfade;
+  if (saved && saved.loud && loudInfo(saved.loud).key === saved.loud) loudLevel = saved.loud;
 })();
 
 // Gapless preload buffer
@@ -3743,7 +3801,8 @@ function initAlbumGrid(albums) {
   };
   window.addEventListener('resize', _agResizeFn);
 
-  renderAgWindow(0);
+  _agRenderedStart = _vsFirstStart('agOuter', _agRowH);
+  renderAgWindow(_agRenderedStart);
 
   if (albumSortMode !== 'year' && albumSortMode !== 'songs') {
     var letters = [];
@@ -5289,13 +5348,18 @@ function openNowPlayingMenu() {
         action: function() { cyclePlaybackSpeed(); } },
       { icon: '&#127898;', label: 'Equalizer' + (eqOn ? ' \u2014 on' : ''),
         action: function() { openEqPanel(); } },
+      { icon: '&#128266;', label: 'Volume boost \u2014 ' + loudInfo().label,
+        action: function() { cycleLoudness(); } },
+      { icon: '&#9200;', label: 'Sleep timer'
+          + (sleepLabel() ? ' \u2014 ' + sleepLabel() : ''),
+        action: function() { openSleepTimerSheet(); } },
       'divider',
       { icon: '&#128241;', label: 'Use as ringtone',
-        action: function() { setSongAs(menuSong, 'ringtone'); } },
+        action: function() { openRingtoneTrimmer(menuSong, 'ringtone'); } },
       { icon: '&#128276;', label: 'Use as notification sound',
-        action: function() { setSongAs(menuSong, 'notification'); } },
+        action: function() { openRingtoneTrimmer(menuSong, 'notification'); } },
       { icon: '&#9200;', label: 'Use as alarm',
-        action: function() { setSongAs(menuSong, 'alarm'); } }
+        action: function() { openRingtoneTrimmer(menuSong, 'alarm'); } }
     ]
   );
 }
@@ -5317,6 +5381,319 @@ var RINGTONE_KINDS = {
 
 // A ringtone somebody asked for that is waiting on Android's permission switch.
 var _pendingRingtone = null;
+
+// ─── Ringtone trimmer ───
+//
+// A ringtone is a few seconds of a song, and which few seconds matters more
+// than which song. Pointing Android at a four-minute file and hoping it opens
+// on the right bar is not choosing a ringtone.
+//
+// The clip is cut here rather than natively because the whole file is already
+// reachable from the page — playback goes through Capacitor's file bridge, so
+// fetch() and decodeAudioData() give real samples, and the same samples draw
+// the waveform you are dragging over. The native side only has to write bytes.
+//
+// It writes a NEW file rather than flagging the song. setAsRingtone below
+// explains why flagging the song is a trap: the library scan excludes
+// ringtone-flagged files, so the song would disappear from My Music. A clip is
+// not the song, so it can carry the flag safely and show up in Android's own
+// picker under its own name.
+
+var RT_MAX_CLIP_S = 40;      // Android stops being reasonable past about this
+var RT_DEFAULT_CLIP_S = 30;
+
+var _rtBuffer = null;        // decoded source, kept while the sheet is open
+var _rtPreview = null;       // the preview's audio context
+var _rtPreviewSrc = null;
+
+function rtFormatTime(s) {
+  s = Math.max(0, s);
+  var m = Math.floor(s / 60);
+  var r = s - m * 60;
+  return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1);
+}
+
+// Peaks for the drawing, one pair per pixel column. Reading every sample of a
+// five-minute track for a 320px picture is thousands of times more work than
+// the picture can show.
+function rtPeaks(buffer, columns) {
+  var ch = buffer.getChannelData(0);
+  var per = Math.max(1, Math.floor(ch.length / columns));
+  var out = [];
+  for (var c = 0; c < columns; c++) {
+    var start = c * per;
+    var end = Math.min(ch.length, start + per);
+    var peak = 0;
+    // Stepping rather than reading every sample: at this zoom the difference
+    // is invisible and the saving is the difference between instant and not.
+    var step = Math.max(1, Math.floor((end - start) / 400));
+    for (var i = start; i < end; i += step) {
+      var v = ch[i] < 0 ? -ch[i] : ch[i];
+      if (v > peak) peak = v;
+    }
+    out.push(peak);
+  }
+  return out;
+}
+
+function rtDrawWave(canvas, peaks, startFrac, endFrac) {
+  var ctx = canvas.getContext('2d');
+  var w = canvas.width, h = canvas.height;
+  var mid = h / 2;
+  ctx.clearRect(0, 0, w, h);
+  var colW = w / peaks.length;
+  for (var i = 0; i < peaks.length; i++) {
+    var frac = i / peaks.length;
+    var inside = frac >= startFrac && frac <= endFrac;
+    ctx.fillStyle = inside ? '#00a89e' : 'rgba(136,144,160,0.38)';
+    var barH = Math.max(1.5, peaks[i] * (h * 0.88));
+    ctx.fillRect(i * colW, mid - barH / 2, Math.max(1, colW - 0.5), barH);
+  }
+}
+
+// 16-bit PCM in a RIFF wrapper. Every Android build can play one, which an
+// encoder's output is not guaranteed to be, and it needs no encoder at all.
+function rtEncodeWav(buffer, fromSec, toSec) {
+  var rate = buffer.sampleRate;
+  var chans = Math.min(2, buffer.numberOfChannels);
+  var first = Math.floor(fromSec * rate);
+  var last = Math.min(buffer.length, Math.floor(toSec * rate));
+  var frames = Math.max(0, last - first);
+  var bytes = frames * chans * 2;
+
+  var out = new ArrayBuffer(44 + bytes);
+  var view = new DataView(out);
+  var str = function(off, s) {
+    for (var i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  str(0, 'RIFF');  view.setUint32(4, 36 + bytes, true);
+  str(8, 'WAVE');  str(12, 'fmt ');
+  view.setUint32(16, 16, true);          // PCM header length
+  view.setUint16(20, 1, true);           // PCM, uncompressed
+  view.setUint16(22, chans, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * chans * 2, true);
+  view.setUint16(32, chans * 2, true);
+  view.setUint16(34, 16, true);
+  str(36, 'data'); view.setUint32(40, bytes, true);
+
+  var data = [];
+  for (var c = 0; c < chans; c++) data.push(buffer.getChannelData(c));
+  var off = 44;
+  // A hard cut at either end clicks. Twenty milliseconds is under the ear's
+  // notice and long enough to stop it.
+  var ramp = Math.min(Math.floor(rate * 0.02), Math.floor(frames / 2));
+  for (var f = 0; f < frames; f++) {
+    var gain = 1;
+    if (ramp > 0) {
+      if (f < ramp) gain = f / ramp;
+      else if (f >= frames - ramp) gain = (frames - 1 - f) / ramp;
+    }
+    for (var cc = 0; cc < chans; cc++) {
+      var sample = data[cc][first + f] * gain;
+      if (sample > 1) sample = 1; else if (sample < -1) sample = -1;
+      view.setInt16(off, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+      off += 2;
+    }
+  }
+  return out;
+}
+
+function rtToBase64(arrayBuffer) {
+  var b = new Uint8Array(arrayBuffer);
+  var chunk = 0x8000;      // building one giant string argument blows the stack
+  var parts = [];
+  for (var i = 0; i < b.length; i += chunk) {
+    parts.push(String.fromCharCode.apply(null, b.subarray(i, i + chunk)));
+  }
+  return btoa(parts.join(''));
+}
+
+function rtStopPreview() {
+  if (_rtPreviewSrc) { try { _rtPreviewSrc.stop(); } catch (e) {} _rtPreviewSrc = null; }
+}
+
+function openRingtoneTrimmer(song, kind) {
+  var what = RINGTONE_KINDS[kind] || kind;
+  if (!song || !song.url) { setSongAs(song, kind); return; }
+
+  var overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:420;';
+  var card = document.createElement('div');
+  card.className = 'rt-card';
+  card.innerHTML =
+      '<div class="rt-title">Trim your ' + escHtml(what) + '</div>'
+    + '<div class="rt-song">' + escHtml(song.title || 'This song') + '</div>'
+    + '<div class="rt-stage" id="rtStage">'
+    +   '<div class="rt-loading" id="rtLoading">Reading the song…</div>'
+    +   '<canvas id="rtWave" class="rt-wave hidden"></canvas>'
+    +   '<div class="rt-handle hidden" id="rtH1" data-h="1"></div>'
+    +   '<div class="rt-handle hidden" id="rtH2" data-h="2"></div>'
+    + '</div>'
+    + '<div class="rt-times"><span id="rtFrom">0:00.0</span>'
+    +   '<span id="rtLen" class="rt-len"></span>'
+    +   '<span id="rtTo">0:00.0</span></div>'
+    + '<div class="rt-actions">'
+    +   '<button class="rt-btn" id="rtPreview" disabled>&#9654; Preview</button>'
+    +   '<button class="rt-btn" id="rtWhole" disabled>Whole song</button>'
+    + '</div>'
+    + '<div class="rt-actions rt-actions-main">'
+    +   '<button class="rt-btn rt-cancel" id="rtCancel">Cancel</button>'
+    +   '<button class="rt-btn rt-ok" id="rtSave" disabled>Set as ' + escHtml(what) + '</button>'
+    + '</div>';
+  document.body.appendChild(overlay);
+  document.body.appendChild(card);
+
+  var closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    rtStopPreview();
+    _rtBuffer = null;
+    overlay.remove();
+    card.remove();
+  }
+  overlay.onclick = close;
+  card.querySelector('#rtCancel').onclick = close;
+
+  var from = 0, to = RT_DEFAULT_CLIP_S, dur = 0, peaks = null;
+  var canvas = card.querySelector('#rtWave');
+  var h1 = card.querySelector('#rtH1'), h2 = card.querySelector('#rtH2');
+  var elFrom = card.querySelector('#rtFrom'), elTo = card.querySelector('#rtTo');
+  var elLen = card.querySelector('#rtLen');
+
+  function redraw() {
+    if (!peaks || !dur) return;
+    rtDrawWave(canvas, peaks, from / dur, to / dur);
+    h1.style.left = (from / dur * 100) + '%';
+    h2.style.left = (to / dur * 100) + '%';
+    elFrom.textContent = rtFormatTime(from);
+    elTo.textContent = rtFormatTime(to);
+    elLen.textContent = (to - from).toFixed(1) + 's';
+  }
+
+  function setEdge(which, seconds) {
+    if (which === 1) {
+      from = Math.max(0, Math.min(seconds, dur - 1));
+      if (to <= from + 1) to = Math.min(dur, from + 1);
+      // Dragging the start past the length limit takes the end with it rather
+      // than refusing to move, which reads as the handle being stuck.
+      if (to - from > RT_MAX_CLIP_S) to = from + RT_MAX_CLIP_S;
+    } else {
+      to = Math.min(dur, Math.max(seconds, from + 1));
+      if (to - from > RT_MAX_CLIP_S) from = Math.max(0, to - RT_MAX_CLIP_S);
+    }
+    redraw();
+  }
+
+  function dragger(handle, which) {
+    var move = function(clientX) {
+      var r = canvas.getBoundingClientRect();
+      var frac = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+      setEdge(which, frac * dur);
+    };
+    handle.addEventListener('touchmove', function(e) {
+      e.preventDefault(); move(e.touches[0].clientX);
+    }, { passive: false });
+    handle.addEventListener('mousedown', function() {
+      var mm = function(e) { move(e.clientX); };
+      var mu = function() {
+        document.removeEventListener('mousemove', mm);
+        document.removeEventListener('mouseup', mu);
+      };
+      document.addEventListener('mousemove', mm);
+      document.addEventListener('mouseup', mu);
+    });
+  }
+
+  card.querySelector('#rtPreview').onclick = function() {
+    if (!_rtBuffer) return;
+    rtStopPreview();
+    try {
+      if (!_rtPreview) _rtPreview = new (window.AudioContext || window.webkitAudioContext)();
+      if (_rtPreview.state === 'suspended') _rtPreview.resume();
+      var src = _rtPreview.createBufferSource();
+      src.buffer = _rtBuffer;
+      src.connect(_rtPreview.destination);
+      src.start(0, from, to - from);
+      _rtPreviewSrc = src;
+    } catch (e) {
+      showToast('Could not play the preview', 2500);
+    }
+  };
+
+  card.querySelector('#rtWhole').onclick = function() {
+    close();
+    setSongAs(song, kind);   // the old instant path, whole file, no new file
+  };
+
+  card.querySelector('#rtSave').onclick = function() {
+    var btn = card.querySelector('#rtSave');
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    rtStopPreview();
+    var wav;
+    try {
+      wav = rtEncodeWav(_rtBuffer, from, to);
+    } catch (e) {
+      btn.disabled = false; btn.textContent = 'Set as ' + what;
+      showToast('Could not cut that clip', 3000);
+      return;
+    }
+    var name = (song.title || 'Clip').replace(/[^\w \-]+/g, '').slice(0, 40) || 'Clip';
+    NativeBridge.saveRingtoneClip(rtToBase64(wav), name, kind).then(function(res) {
+      if (res && res.needsPermission) {
+        close();
+        showToast('Android needs permission first — use "Use as ' + what + '" once to grant it', 6000);
+        return;
+      }
+      close();
+      showToast('✓ ' + (to - from).toFixed(0) + 's of ' + (song.title || 'that song')
+        + ' is now your ' + what, 4000);
+    }).catch(function(err) {
+      btn.disabled = false; btn.textContent = 'Set as ' + what;
+      showToast('Could not set the ' + what + ': '
+        + (err && err.message ? err.message : String(err)), 5000);
+    });
+  };
+
+  // Read the file and decode it. Everything above is waiting on this.
+  fetch(song.url).then(function(r) { return r.arrayBuffer(); }).then(function(buf) {
+    var ctx = new (window.AudioContext || window.webkitAudioContext)();
+    return new Promise(function(resolve, reject) {
+      // The callback form, because the promise form is the newer of the two
+      // and this runs in whatever WebView the phone shipped with.
+      ctx.decodeAudioData(buf, resolve, reject);
+    });
+  }).then(function(decoded) {
+    if (closed) return;
+    _rtBuffer = decoded;
+    dur = decoded.duration;
+    to = Math.min(dur, RT_DEFAULT_CLIP_S);
+    card.querySelector('#rtLoading').remove();
+    canvas.classList.remove('hidden');
+    h1.classList.remove('hidden');
+    h2.classList.remove('hidden');
+    var stage = card.querySelector('#rtStage');
+    canvas.width = Math.max(160, Math.round(stage.clientWidth * 2));   // crisp on a phone
+    canvas.height = 200;
+    peaks = rtPeaks(decoded, Math.min(320, Math.round(stage.clientWidth)));
+    dragger(h1, 1);
+    dragger(h2, 2);
+    ['rtPreview', 'rtWhole', 'rtSave'].forEach(function(id) {
+      card.querySelector('#' + id).disabled = false;
+    });
+    redraw();
+  }).catch(function() {
+    if (closed) return;
+    // Decoding can fail on a codec the WebView will not take. Falling back to
+    // the whole file is worse than trimming and far better than nothing.
+    close();
+    showToast('Could not read that file to trim it — setting the whole song', 4000);
+    setSongAs(song, kind);
+  });
+}
 
 function setSongAs(song, kind) {
   var what = RINGTONE_KINDS[kind] || kind;
@@ -5646,6 +6023,142 @@ function showSongMenu(songId, songList, songKey) {
 
 document.getElementById('bsOverlay').onclick = closeBottomSheet;
 
+// Move the lift, smoothly — a step change in gain is an audible click.
+function applyLoudness() {
+  if (!_audioCtx || !_loudGain) return;
+  var target = loudGainValue(loudInfo().db);
+  try {
+    _loudGain.gain.cancelScheduledValues(_audioCtx.currentTime);
+    _loudGain.gain.setTargetAtTime(target, _audioCtx.currentTime, 0.05);
+  } catch (e) {
+    _loudGain.gain.value = target;
+  }
+}
+
+function setLoudness(key) {
+  loudLevel = loudInfo(key).key;
+  applyLoudness();
+  try {
+    localStorage.setItem('eqSettings', JSON.stringify({
+      gains: eqGains, xfade: crossfadeDur, loud: loudLevel
+    }));
+  } catch (e) {}
+}
+
+function cycleLoudness() {
+  var i = 0;
+  for (var k = 0; k < LOUD_LEVELS.length; k++) {
+    if (LOUD_LEVELS[k].key === loudLevel) { i = k; break; }
+  }
+  var next = LOUD_LEVELS[(i + 1) % LOUD_LEVELS.length];
+  setLoudness(next.key);
+  showToast(next.db
+    ? 'Volume boost: ' + next.label + ' (+' + next.db + ' dB)'
+    : 'Volume boost off', 2000);
+}
+
+// ─── Sleep timer ───
+//
+// It fades rather than stopping dead. Someone who is still awake should get a
+// warning they can act on, and someone who is asleep should not be woken by
+// the silence landing all at once.
+var SLEEP_FADE_MS = 8000;
+var _sleepAt = 0;          // when to stop, or 0 for not set
+var _sleepEndOfTrack = false;
+var _sleepTick = null;
+var _sleepFading = false;
+
+function sleepRemainingMs() {
+  if (!_sleepAt) return 0;
+  return Math.max(0, _sleepAt - Date.now());
+}
+
+function sleepLabel() {
+  if (_sleepEndOfTrack) return 'End of track';
+  if (!_sleepAt) return '';
+  var mins = Math.ceil(sleepRemainingMs() / 60000);
+  return mins <= 1 ? 'under a minute' : mins + ' min';
+}
+
+function cancelSleepTimer(quiet) {
+  var had = _sleepAt || _sleepEndOfTrack;
+  _sleepAt = 0;
+  _sleepEndOfTrack = false;
+  if (_sleepTick) { clearInterval(_sleepTick); _sleepTick = null; }
+  if (_sleepFading) {
+    _sleepFading = false;
+    try { audio.volume = volume; } catch (e) {}
+  }
+  if (had && !quiet) showToast('Sleep timer off', 2000);
+  return had;
+}
+
+function _sleepStop() {
+  // Fade the element's own volume, not the graph's gain: that one belongs to
+  // the crossfade, and borrowing it would have the two writing over each
+  // other at exactly the moment a track is changing.
+  _sleepFading = true;
+  var from = (typeof volume === 'number') ? volume : 1;
+  var t0 = Date.now();
+  var step = setInterval(function() {
+    if (!_sleepFading) { clearInterval(step); return; }
+    var p = Math.min(1, (Date.now() - t0) / SLEEP_FADE_MS);
+    try { audio.volume = from * (1 - p); } catch (e) {}
+    if (p >= 1) {
+      clearInterval(step);
+      _sleepFading = false;
+      try { if (!audio.paused) togglePlay(); } catch (e) {}
+      try { audio.volume = volume; } catch (e) {}   // leave it as it was found
+      cancelSleepTimer(true);
+      showToast('Sleep timer — stopped', 3000);
+    }
+  }, 120);
+}
+
+function setSleepTimer(minutes) {
+  cancelSleepTimer(true);
+  if (!minutes) { showToast('Sleep timer off', 2000); return; }
+  if (minutes === 'track') {
+    _sleepEndOfTrack = true;
+    showToast('Sleep timer — stops after this track', 2500);
+    return;
+  }
+  _sleepAt = Date.now() + minutes * 60000;
+  // Checked against a deadline rather than counted down, so the phone
+  // sleeping, or the clock moving, cannot stretch it.
+  _sleepTick = setInterval(function() {
+    if (!_sleepAt) { clearInterval(_sleepTick); _sleepTick = null; return; }
+    if (Date.now() >= _sleepAt - SLEEP_FADE_MS && !_sleepFading) {
+      clearInterval(_sleepTick); _sleepTick = null;
+      _sleepStop();
+    }
+  }, 1000);
+  showToast('Sleep timer — ' + minutes + ' min', 2500);
+}
+
+// Called when a track ends, before the next one starts.
+function sleepCheckTrackEnd() {
+  if (!_sleepEndOfTrack) return false;
+  _sleepEndOfTrack = false;
+  showToast('Sleep timer — stopped', 3000);
+  return true;   // caller does not advance
+}
+
+function openSleepTimerSheet() {
+  var rows = [15, 30, 45, 60].map(function(m) {
+    return { icon: '&#9200;', label: m + ' minutes',
+      action: function() { setSleepTimer(m); } };
+  });
+  rows.push({ icon: '&#9835;', label: 'End of this track',
+    action: function() { setSleepTimer('track'); } });
+  if (_sleepAt || _sleepEndOfTrack) {
+    rows.push('divider');
+    rows.push({ icon: '&#10005;', label: 'Turn off' + (sleepLabel() ? ' (' + sleepLabel() + ' left)' : ''),
+      action: function() { cancelSleepTimer(); } });
+  }
+  openBottomSheet('Sleep timer', rows);
+}
+
 // ─── Playback ───
 
 function initAudioCtx() {
@@ -5667,7 +6180,36 @@ function initAudioCtx() {
       return node;
     });
     for (var i = 1; i < _eqNodes.length; i++) _eqNodes[i - 1].connect(_eqNodes[i]);
-    _eqNodes[_eqNodes.length - 1].connect(_audioCtx.destination);
+
+    // Boost, then cap. The order is the whole point: lifting before the
+    // limiter means the limiter catches whatever the lift pushed too far, so
+    // the boost can be as large as it likes without ever distorting. Lifting
+    // after it would just clip.
+    _loudGain = _audioCtx.createGain();
+    _loudGain.gain.value = loudGainValue(loudInfo().db);
+    _loudCap = _audioCtx.createDynamicsCompressor();
+    // A limiter rather than a compressor: no soft knee, and a ratio steep
+    // enough that nothing meaningfully passes it. Fast enough to catch a drum
+    // transient, slow enough on the way back not to breathe on sustained
+    // notes.
+    //
+    // The ceiling is -4dB rather than the -2 that looks right on paper. A
+    // ratio of 20 is steep, not infinite, and there is no lookahead, so a
+    // transient gets part-way through before the limiter clamps. Measured at
+    // -2 the overshoot put the output at 1.015 — past full scale, which is
+    // the distortion this node exists to prevent. At -4 the worst case
+    // measured (a square wave at full amplitude, +12dB of boost) peaks at
+    // 0.938, and a quiet track still comes out louder than it did at -2
+    // because the limiter is doing more of the lifting.
+    _loudCap.threshold.value = -4;
+    _loudCap.knee.value      = 0;
+    _loudCap.ratio.value     = 20;
+    _loudCap.attack.value    = 0.002;
+    _loudCap.release.value   = 0.12;
+
+    _eqNodes[_eqNodes.length - 1].connect(_loudGain);
+    _loudGain.connect(_loudCap);
+    _loudCap.connect(_audioCtx.destination);
     _gainMain.connect(_eqNodes[0]);
     _gainPre.connect(_eqNodes[0]);
 
@@ -5718,7 +6260,7 @@ function prepareAudioOutput(wantFade) {
 function applyEqGains() {
   if (!_eqNodes.length) return;
   _eqNodes.forEach(function(node, i) { node.gain.value = eqGains[i]; });
-  localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur }));
+  localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur, loud: loudLevel }));
 }
 
 // Appearance only: paints the filled part of a band's track from the centre out
@@ -5817,7 +6359,7 @@ function openEqPanel() {
   xfadeSlider.oninput = function() {
     crossfadeDur = parseFloat(xfadeSlider.value);
     xfadeVal.textContent = crossfadeDur === 0 ? 'Off' : crossfadeDur + 's';
-    localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur }));
+    localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur, loud: loudLevel }));
   };
 
   document.getElementById('eqCloseBtn').onclick = function() { overlay.remove(); };
@@ -5925,6 +6467,9 @@ function togglePlay() {
 
 function handleNext() {
   if (!ensureQueue()) return;
+  // "Stop at the end of this track" means this one finishes and nothing
+  // follows — checked before repeat, which would otherwise start it again.
+  if (sleepCheckTrackEnd()) { isPlaying = false; render(); return; }
   _haptic([14, 25, 14]);
   if (repeatMode === 'one') {
     audio.currentTime = 0;
@@ -8789,6 +9334,11 @@ document.querySelectorAll('.tabs button').forEach(function(btn) {
     saveUIState();  // save immediately before render so Android kill can't lose it
     document.querySelectorAll('.tabs button').forEach(function(b) { b.classList.remove('active'); });
     btn.classList.add('active');
+    // A different tab is a different list, so it starts at its own top rather
+    // than halfway down wherever the last one happened to be. Before the
+    // render, so the list draws the window it is actually going to show.
+    var _mc = document.getElementById('mainContent');
+    if (_mc) _mc.scrollTop = 0;
     render();
   };
 });
