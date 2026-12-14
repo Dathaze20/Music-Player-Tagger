@@ -3905,3 +3905,15 @@ body.cf-ls .app { overflow: visible !important; }
 @media (prefers-reduced-motion: reduce) {
   .rt-card { animation: none; }
 }
+
+/* The way out of a ringtone, offered where it was set. Quiet rather than
+   alarming: it is an undo, not a delete, and it sits under the main pair so
+   it cannot be hit while reaching for Save. */
+.rt-remove {
+  width: 100%;
+  margin-top: 10px;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.rt-remove:active { background: rgba(255, 255, 255, 0.05); }

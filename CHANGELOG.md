@@ -7,6 +7,19 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.30
+
+- **"Remove as ringtone", on the trim screen itself.** When the song you are
+  looking at is already your ringtone, the way to undo it is now on that
+  screen rather than three taps away in the side menu. It puts back whatever
+  you had before. The same goes for the notification sound and the alarm.
+- **The "in use" tick now shows the first time you look.** It was asking
+  Android which song was the ringtone and drawing the menu in the same
+  breath, so the answer always arrived just after the menu was already on
+  screen — set a ringtone, open the menu, see nothing. The app now notes it
+  at the moment it sets one, which is the one time it knows without asking,
+  and an open menu corrects itself if Android disagrees.
+
 ## v1.9.29
 
 - **A song now shows when it is in use.** The Now Playing menu ticks "Use as

@@ -306,3 +306,107 @@ describe('seeing which song is in use', () => {
     expect(fn({ contentUri: 'content://x/7' }, 'alarm')).toBe(false);
   });
 });
+
+describe('the mark is there the first time, not the second', () => {
+  // The first version asked Android for the status and built the menu in the
+  // same breath. The answer always arrived after the menu was already on
+  // screen, so setting a ringtone and looking straight away showed nothing —
+  // which reads exactly like the feature not working.
+  it('records the answer at the one moment it is known for free', () => {
+    expect(APP).toMatch(/function noteRingtoneLocally/);
+    // at every place a ringtone is actually set
+    const trimmer = jsFn(APP, 'openRingtoneTrimmer');
+    expect(trimmer).toMatch(/noteRingtoneLocally\(song, kind\)/);
+    expect(jsFn(APP, 'setSongAs')).toMatch(/noteRingtoneLocally\(song, kind\)/);
+    expect(jsFn(APP, 'retryPendingRingtone')).toMatch(/noteRingtoneLocally\(p\.song, p\.kind\)/);
+  });
+
+  it('clears it again at every place a ringtone is taken away', () => {
+    expect(jsFn(APP, 'resetRingtoneKind')).toMatch(/_ringtoneStatus\[kind\] = ''/);
+    expect(jsFn(APP, 'silenceRingtoneKind')).toMatch(/_ringtoneStatus\[kind\] = ''/);
+    expect(jsFn(APP, 'pickRingtoneKind')).toMatch(/_ringtoneStatus\[kind\] = ''/);
+  });
+
+  it('is read once at startup, so the first menu of a session knows', () => {
+    expect(APP).toMatch(/setTimeout\(refreshRingtoneStatus/);
+  });
+
+  it('redraws an open menu when a late answer disagrees', () => {
+    const fn = jsFn(APP, 'refreshRingtoneStatus');
+    expect(fn).toMatch(/var changed =/);
+    expect(fn).toMatch(/if \(changed && _bsIsNowPlayingMenu\(\)\) openNowPlayingMenu\(\)/);
+  });
+
+  it('only redraws when something actually changed, or it would loop', () => {
+    // openNowPlayingMenu asks for a refresh, so an unconditional redraw
+    // would ask again, redraw again, for ever.
+    const fn = jsFn(APP, 'refreshRingtoneStatus');
+    expect(fn.indexOf('_ringtoneStatus = st')).toBeLessThan(fn.indexOf('if (changed'));
+  });
+
+  it('does not redraw somebody else\'s sheet into the menu', () => {
+    // The bottom sheet is shared by half the app — the playlist picker, the
+    // sleep timer, the boost levels.
+    const fn = jsFn(APP, '_bsIsNowPlayingMenu');
+    expect(fn).toMatch(/#bsHeader \.bs-name/);
+    expect(fn).toMatch(/classList\.contains\('hidden'\)/);
+  });
+
+  it('notes nothing for a kind that is not one of the three', () => {
+    const fn = new Function(`
+      var RINGTONE_KINDS = { ringtone: 'ringtone', notification: 'notification sound', alarm: 'alarm sound' };
+      var _ringtoneStatus = { ringtone: '', notification: '', alarm: '' };
+      ${jsFn(APP, 'noteRingtoneLocally')}
+      return function (song, kind) { noteRingtoneLocally(song, kind); return _ringtoneStatus; };
+    `)();
+    expect(fn({ contentUri: 'content://x/1' }, 'nonsense').ringtone).toBe('');
+    expect(fn(null, 'ringtone').ringtone).toBe('');
+    expect(fn({ contentUri: 'content://x/1' }, 'ringtone').ringtone).toBe('content://x/1');
+  });
+});
+
+describe('the way out is where the way in was', () => {
+  // Being told the undo is three taps away in another menu is the same as
+  // not having one. The trim sheet is where a ringtone gets set, so it is
+  // where it gets unset.
+  const trimmer = () => jsFn(APP, 'openRingtoneTrimmer');
+
+  it('offers Remove only when this song is the one in use', () => {
+    expect(trimmer()).toMatch(/songIsRingtone\(song, kind\)[\s\S]{0,200}rtRemove/);
+    // a plain ternary with an empty alternative: no button otherwise
+    expect(trimmer()).toMatch(/\? '<button[^']*rtRemove[\s\S]{0,160}: ''/);
+  });
+
+  it('words it for the kind, not always "ringtone"', () => {
+    expect(trimmer()).toMatch(/Remove as ' \+ escHtml\(what\)/);
+  });
+
+  it('escapes that word, like every other one on the card', () => {
+    const m = trimmer().match(/Remove as ' \+ ([a-zA-Z(]+)/);
+    expect(m[1]).toMatch(/escHtml/);
+  });
+
+  it('puts back what was there rather than silencing', () => {
+    // "Remove" means stop using this song, not kill the ringtone. Where
+    // there is nothing to put back, resetRingtoneKind opens Android's picker.
+    expect(trimmer()).toMatch(/rtRemove[\s\S]{0,600}resetRingtoneKind\(kind\)/);
+  });
+
+  it('closes the trimmer before acting, so the sheet is not left behind it', () => {
+    const i = trimmer().indexOf("removeBtn.onclick");
+    const body = trimmer().slice(i, i + 600);
+    expect(body.indexOf('close()')).toBeLessThan(body.indexOf('resetRingtoneKind'));
+  });
+
+  it('does not bind the handler when the button is absent', () => {
+    expect(trimmer()).toMatch(/if \(removeBtn\) removeBtn\.onclick/);
+  });
+
+  it('is styled apart from the main pair, so it cannot be hit while reaching for Save', () => {
+    const css = readFileSync(join(root, 'www', 'style.css'), 'utf8');
+    expect(css).toMatch(/\.rt-remove \{[^}]*width: 100%/);
+    expect(css).toMatch(/\.rt-remove \{[^}]*margin-top/);
+    // quiet, not alarming: it is an undo, not a delete
+    expect(css).toMatch(/\.rt-remove \{[^}]*background: transparent/);
+  });
+});
