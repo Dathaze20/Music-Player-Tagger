@@ -5388,6 +5388,65 @@ function cyclePlaybackSpeed() {
   }
 }
 
+/**
+ * A yes/no question in the app's own clothes, instead of the system's.
+ *
+ * window.confirm draws a white Android box with a serif-ish system font in the
+ * middle of a dark app, which looks like something went wrong rather than
+ * something is being asked. This is the same question in the same card the
+ * editors use. Resolves true for the confirming button, false for Cancel,
+ * backdrop, Escape or the back gesture.
+ *
+ * It is a promise rather than a return value, because a styled dialog cannot
+ * block the way the system one does. Callers await it.
+ */
+function askConfirm(opts) {
+  opts = opts || {};
+  return new Promise(function(resolve) {
+    var overlay = document.createElement('div');
+    overlay.className = 'ac-overlay';
+    overlay.innerHTML =
+      '<div class="ac-card" role="dialog" aria-modal="true">'
+      + '<div class="ac-body">'
+      + (opts.title ? '<h3 class="ac-title">' + escHtml(opts.title) + '</h3>' : '')
+      + (opts.message ? '<p class="ac-text">' + escHtml(opts.message) + '</p>' : '')
+      + '</div>'
+      + '<div class="ac-actions">'
+      + '<button type="button" class="ac-btn ac-cancel">'
+      + escHtml(opts.cancelLabel || 'Cancel') + '</button>'
+      + '<button type="button" class="ac-btn ac-ok' + (opts.danger ? ' ac-danger' : '') + '">'
+      + escHtml(opts.okLabel || 'OK') + '</button>'
+      + '</div></div>';
+
+    var done = false;
+    function finish(answer) {
+      if (done) return;
+      done = true;
+      document.removeEventListener('keydown', onKey);
+      overlay.classList.add('ac-closing');
+      // Let it fade rather than vanish, but never leave it behind if the
+      // animation does not run at all.
+      setTimeout(function() {
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      }, 160);
+      resolve(answer);
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    }
+
+    overlay.querySelector('.ac-cancel').onclick = function() { finish(false); };
+    overlay.querySelector('.ac-ok').onclick = function() { finish(true); };
+    overlay.onclick = function(e) { if (e.target === overlay) finish(false); };
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+    // Nothing is focused on purpose. Focusing the safe button put a ring
+    // around it on a touch screen, which reads as that button being selected
+    // and about to happen. Escape and the back gesture already cover the
+    // keyboard case, and a phone has no stray Enter to guard against.
+  });
+}
+
 function openBottomSheet(headerHTML, items) {
   document.getElementById('bsHeader').innerHTML = headerHTML;
   var itemsEl = document.getElementById('bsItems');
@@ -6768,6 +6827,45 @@ function lookupMusicBrainz(song) {
 var COVER_ART_SIZE = 1200;
 
 /**
+ * How far out of square a picture may be before it is cropped rather than
+ * stretched, as a fraction of its longest side.
+ *
+ * Squaring a picture costs something either way: cut the long sides off, or
+ * stretch the short one. Which is right depends on how far out it is. A scan
+ * that is 600 by 550 is a cover with a little slop around it — stretching that
+ * shut is nine percent on one axis, which nobody can see, and keeps the whole
+ * picture including whatever sits in the corners. Cutting 50 pixels off each
+ * side of it takes the end of the album title and the parental advisory mark
+ * with them. A picture half as tall as it is wide is not a cover with slop
+ * around it, it is a frame with something else in it, and stretching that
+ * would be plainly wrong.
+ *
+ * The same number lives in MediaStorePlugin.java for the native side. A test
+ * fails if the two ever differ, because a cover that changed shape between
+ * being picked and being fetched would be exactly the thing this is for.
+ */
+var ART_SQUARE_TOLERANCE = 0.15;
+
+/**
+ * Where to read a source rectangle from, to square a picture of w by h.
+ *
+ * Returns the whole picture when it is close enough to square to stretch, and
+ * a centred square when it is not. Both the phone picker and the preview use
+ * it, so a cover chosen from the gallery is treated exactly the way a cover
+ * found on the archive is.
+ */
+function artSquareSource(w, h) {
+  var longest = Math.max(w, h), shortest = Math.min(w, h);
+  if (w === h || longest - shortest <= longest * ART_SQUARE_TOLERANCE) {
+    return { sx: 0, sy: 0, sw: w, sh: h };
+  }
+  return {
+    sx: (w - shortest) / 2, sy: (h - shortest) / 2,
+    sw: shortest, sh: shortest
+  };
+}
+
+/**
  * The MusicBrainz ids for a song's release, or null.
  *
  * A separate search from the tag lookup's, because that one asks for whatever
@@ -6880,11 +6978,13 @@ function openCoverArtMenu(song, opts) {
           if (!found) {
             // Plenty of records are not in the database at all, so this is an
             // ordinary outcome rather than a failure. Offer the search.
-            if (confirm('No cover found for this one.\n\n'
-                      + 'Search the web for it instead?')) {
-              searchCoverArtOnWeb(song);
-            }
-            return;
+            return askConfirm({
+              title: 'No cover found for this one',
+              message: 'Nothing in the database matched it confidently enough.',
+              okLabel: 'Search the web', cancelLabel: 'Not now'
+            }).then(function(yes) {
+              if (yes) searchCoverArtOnWeb(song);
+            });
           }
           // One question, and only the one that protects work already done:
           // is it all right to replace a cover that is already here. The shape
@@ -6892,11 +6992,18 @@ function openCoverArtMenu(song, opts) {
           // the person as a decision — the plugin squares and sizes a found
           // cover exactly as the picker squares and sizes a chosen one, so
           // there is nothing left to warn about.
-          if (opts.hasArt && opts.hasArt()
-              && !confirm('There is already a cover here.\n\n'
-                        + 'Replace it with the one just found?')) return;
-          opts.apply(found.data);
-          showToast('Cover found — Save to keep it', 3000);
+          var ask = (opts.hasArt && opts.hasArt())
+            ? askConfirm({
+                title: 'There is already a cover here',
+                message: 'Replace it with the one just found?',
+                okLabel: 'Replace', cancelLabel: 'Keep mine'
+              })
+            : Promise.resolve(true);
+          return ask.then(function(yes) {
+            if (!yes) return;
+            opts.apply(found.data);
+            showToast('Cover found — Save to keep it', 3000);
+          });
         });
       }
     });
@@ -6907,7 +7014,9 @@ function openCoverArtMenu(song, opts) {
     action: function() { searchCoverArtOnWeb(song); }
   });
   items.push({
-    icon: '&#128247;', label: 'Choose from phone',
+    // A framed picture, not a camera: this opens the gallery to pick a file
+    // that is already there, it does not take a photo.
+    icon: '&#128444;&#65039;', label: 'Choose from phone',
     action: function() { opts.choosePhoto(); }
   });
 
@@ -7886,8 +7995,11 @@ var _artPickPreviewEl = null;
         var canvas2 = document.createElement('canvas');
         canvas2.width = sz; canvas2.height = sz;
         var ctx2 = canvas2.getContext('2d');
-        var min = Math.min(img2.width, img2.height);
-        ctx2.drawImage(img2, (img2.width - min) / 2, (img2.height - min) / 2, min, min, 0, 0, sz, sz);
+        // The same rule a found cover goes through. This used to crop to the
+        // short side whatever the picture was, which quietly took the ends off
+        // a cover that was only a little wider than it was tall.
+        var src = artSquareSource(img2.width, img2.height);
+        ctx2.drawImage(img2, src.sx, src.sy, src.sw, src.sh, 0, 0, sz, sz);
         var b64 = canvas2.toDataURL('image/jpeg', 0.92);
         _pendingArtBase64 = b64;
         var el = _artPickPreviewEl || document.getElementById('editArtPreview') || document.getElementById('bEditArtPreview');
