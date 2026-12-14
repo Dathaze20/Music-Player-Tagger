@@ -90,10 +90,12 @@ describe('the boost is wired so it cannot distort', () => {
     // After the ceiling the lift would simply clip, which is the one thing
     // this is supposed to prevent.
     const fn = init();
-    const lift = fn.indexOf('_loudGain.connect(_loudCap)');
-    const outp = fn.indexOf('_loudCap.connect(_audioCtx.destination)');
+    const lift  = fn.indexOf('_loudGain.connect(_loudCap)');
+    const shape = fn.indexOf('_loudCap.connect(_loudShape)');
+    const outp  = fn.indexOf('_loudShape.connect(_audioCtx.destination)');
     expect(lift).toBeGreaterThan(-1);
-    expect(outp).toBeGreaterThan(lift);
+    expect(shape).toBeGreaterThan(lift);
+    expect(outp).toBeGreaterThan(shape);
   });
 
   it('sits after the equaliser, which has gain of its own', () => {
@@ -104,15 +106,19 @@ describe('the boost is wired so it cannot distort', () => {
     expect(init()).not.toMatch(/_eqNodes\[_eqNodes\.length - 1\]\.connect\(_audioCtx\.destination\)/);
   });
 
-  it('keeps the ceiling below full scale', () => {
-    const t = Number(init().match(/_loudCap\.threshold\.value\s*=\s*(-?\d+)/)[1]);
+  it('does not send the limiter straight out, bypassing the ceiling', () => {
+    expect(init()).not.toMatch(/_loudCap\.connect\(_audioCtx\.destination\)/);
+  });
+
+  it('keeps the limiter below full scale', () => {
+    const t = Number(extract('_loudSetChain').match(/threshold\.value\s*=\s*on \? (-?\d+)/)[1]);
     expect(t).toBeLessThanOrEqual(-3);   // -2 was measured overshooting to 1.015
   });
 
   it('limits rather than compresses — hard knee, steep ratio', () => {
-    const fn = init();
-    expect(Number(fn.match(/_loudCap\.knee\.value\s*=\s*(\d+)/)[1])).toBe(0);
-    expect(Number(fn.match(/_loudCap\.ratio\.value\s*=\s*(\d+)/)[1])).toBeGreaterThanOrEqual(12);
+    expect(Number(init().match(/_loudCap\.knee\.value\s*=\s*(\d+)/)[1])).toBe(0);
+    const r = Number(extract('_loudSetChain').match(/ratio\.value\s*=\s*on \? (\d+)/)[1]);
+    expect(r).toBeGreaterThanOrEqual(12);
   });
 
   it('catches a transient but does not breathe', () => {
@@ -143,6 +149,118 @@ describe('the boost is wired so it cannot distort', () => {
     const writes = SRC.match(/setItem\('eqSettings',[^;]+;/g) || [];
     expect(writes.length).toBeGreaterThanOrEqual(2);
     for (const w of writes) expect(w).toMatch(/loud:/);
+  });
+});
+
+describe('the ceiling that catches what the limiter cannot', () => {
+  // The limiter alone was measured letting a full-scale click out at 1.531
+  // with the boost on High — past full scale, so the device clips it. No
+  // attack time fixes that: at half a millisecond the same click still
+  // measured 1.297, because a node that reacts to the signal cannot catch a
+  // transient it has not heard yet. A curve is instantaneous, so the curve
+  // holds the ceiling and the limiter does the rest.
+  const shaper = new Function(`
+    ${SRC.match(/var LOUD_KNEE = [\d.]+, LOUD_CEIL = [\d.]+;/)[0]}
+    ${extract('loudCurve')}
+    return { curve: loudCurve(), KNEE: LOUD_KNEE, CEIL: LOUD_CEIL };
+  `)();
+
+  const at = (x) => {
+    // what a WaveShaper does: map -1..1 onto the table and read it
+    const n = shaper.curve.length;
+    const i = Math.round(((x + 1) / 2) * (n - 1));
+    return shaper.curve[Math.max(0, Math.min(n - 1, i))];
+  };
+
+  it('leaves everything below the knee exactly as it was', () => {
+    // This is the whole reason for a piecewise curve. A plain tanh across the
+    // range measured 5-6% distortion with the boost switched OFF.
+    for (const x of [0, 0.05, 0.1, 0.25, 0.4, 0.5, 0.6, 0.7, 0.74]) {
+      expect(Math.abs(at(x) - x)).toBeLessThan(1e-3);
+      expect(Math.abs(at(-x) + x)).toBeLessThan(1e-3);
+    }
+  });
+
+  it('never passes the ceiling, however hard it is hit', () => {
+    for (const x of [0.8, 0.9, 0.95, 0.99, 1.0]) {
+      expect(at(x)).toBeLessThanOrEqual(shaper.CEIL);
+      expect(at(-x)).toBeGreaterThanOrEqual(-shaper.CEIL);
+    }
+  });
+
+  it('keeps the ceiling under full scale, with room for the 4x filter', () => {
+    // The oversampling filters ring slightly past the curve's own limit;
+    // measured, a full-scale click came out at 0.979 with the ceiling here.
+    expect(shaper.CEIL).toBeLessThanOrEqual(0.97);
+    expect(shaper.CEIL).toBeGreaterThan(shaper.KNEE);
+  });
+
+  it('rises all the way — no fold-back, which would invert a loud peak', () => {
+    let prev = -Infinity;
+    for (let x = 0; x <= 1; x += 0.01) {
+      const y = at(x);
+      expect(y).toBeGreaterThanOrEqual(prev - 1e-6);
+      prev = y;
+    }
+  });
+
+  it('is odd-symmetric, so it adds no DC offset', () => {
+    for (const x of [0.3, 0.8, 1.0]) expect(Math.abs(at(x) + at(-x))).toBeLessThan(2e-3);
+  });
+
+  it('oversamples, because a hard bend aliases', () => {
+    expect(extract('initAudioCtx')).toMatch(/_loudShape\.oversample\s*=\s*'4x'/);
+  });
+});
+
+describe('off means off', () => {
+  // The first version left the limiter at -4dB whatever the setting, so with
+  // the boost switched off anything above -4dB was still being squashed.
+  const fn = () => extract('_loudSetChain');
+
+  it('unity-gains the limiter rather than leaving it clamping', () => {
+    expect(fn()).toMatch(/ratio\.value\s*=\s*on \? \d+ : 1/);
+    expect(fn()).toMatch(/threshold\.value\s*=\s*on \? -?\d+ : 0/);
+  });
+
+  it('clears the curve, which is what makes a waveshaper transparent', () => {
+    expect(fn()).toMatch(/curve\s*=\s*on \? loudCurve\(\) : null/);
+  });
+
+  it('is applied when a level is chosen and when the graph is built', () => {
+    expect(extract('applyLoudness')).toMatch(/_loudSetChain\(db > 0\)/);
+    expect(extract('initAudioCtx')).toMatch(/_loudSetChain\(loudInfo\(\)\.db > 0\)/);
+  });
+
+  it('survives a node that refuses a value instead of taking the chain down', () => {
+    expect(fn()).toMatch(/try \{/);
+    expect(fn()).toMatch(/catch/);
+  });
+});
+
+describe('choosing a boost level', () => {
+  it('shows all four at once instead of cycling through them', () => {
+    const sheet = extract('openLoudnessSheet');
+    expect(sheet).toMatch(/LOUD_LEVELS\.map/);
+    expect(sheet).toMatch(/openBottomSheet\('Volume boost'/);
+  });
+
+  it('no longer has a cycle at all, so nothing can call it by mistake', () => {
+    expect(SRC).not.toMatch(/function cycleLoudness/);
+    expect(SRC).not.toMatch(/cycleLoudness\(\)/);
+  });
+
+  it('marks the one in use', () => {
+    expect(extract('openLoudnessSheet')).toMatch(/here \? '&#10003;'/);
+  });
+
+  it('does nothing at all when the current level is tapped', () => {
+    expect(extract('openLoudnessSheet')).toMatch(/if \(lvl\.key === loudLevel\) return;/);
+  });
+
+  it('is what the Now Playing menu opens', () => {
+    const menu = extract('openNowPlayingMenu');
+    expect(menu).toMatch(/Volume boost[\s\S]{0,120}openLoudnessSheet\(\)/);
   });
 });
 

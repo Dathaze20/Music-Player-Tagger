@@ -7,6 +7,30 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.27
+
+Three things from using v1.9.26 on a phone.
+
+- **A way back from a ringtone.** "Ringtone & Alerts" in the side menu puts
+  back whatever was set before My Music first changed it — the trimmer's
+  "Whole song" button is one tap away from save, and until now there was no
+  undo. Android has no way to ask what ringtone a phone shipped with, so the
+  app writes down what was there before it changes anything. Where there is
+  nothing written down, it opens Android's own picker, which has the phone's
+  ringtones, its default, and Silent.
+- **Pick a volume boost instead of cycling through it.** All four levels on
+  one list with a tick on the one that is on, rather than tapping through
+  three you did not want at whatever volume they land on.
+- **The boost does not clip any more, and Off is really off.** Measured, the
+  old limiter let a sharp hit out at 1.53 on High — past full scale, so the
+  phone clipped it, which is what the distortion was. No attack time fixes
+  that; nothing that reacts to a sound can catch a transient it has not heard
+  yet. There is now a ceiling after the limiter that is instant by nature,
+  and is exactly straight below three-quarter volume, so quiet music goes
+  through it untouched. Worst case measured 0.98 with none of the loudness
+  lost. Separately: with the boost switched Off the limiter was still
+  squashing every peak above -4dB. Off now bypasses the whole chain.
+
 ## v1.9.26
 
 A sleep timer, a volume boost, a ringtone trimmer and a home-screen widget.
