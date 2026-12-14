@@ -7,6 +7,19 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.24
+
+One update brings you current, instead of two.
+
+- **The notice no longer offers a version that has been overtaken.** A launch
+  shows the answer it remembered first, so the app works offline, and then
+  asks GitHub. When the remembered answer turned out to be older than what
+  GitHub said, the notice already on screen stayed as it was and still carried
+  the old version — so tapping it installed that one, and you had to update a
+  second time to come current. It now catches up as soon as the answer lands.
+- A notice is also taken down if the live answer says there is nothing on
+  offer after all, rather than pointing at a release that has been pulled.
+
 ## v1.9.23
 
 The update notice comes back after you install one, and it no longer takes

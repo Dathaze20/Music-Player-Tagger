@@ -9727,9 +9727,20 @@ function _updHideNudge(n) {
 function maybeShowUpdateBanner() {
   var info = _updAvailable;
   if (!info) return;
-  if (document.getElementById('updNudge')) return;         // already up
   if (_updSnoozedFor(info.tag)) return;                    // asked to wait
   if (!document.body) return;
+
+  // A launch shows the remembered answer first so the app works offline, then
+  // asks GitHub. When the remembered answer has been overtaken, "one is
+  // already up" is the wrong reason to stop: the one that is up names the old
+  // version and carries it in its own closure, so tapping it installs that,
+  // and you have to update a second time to come current. Put the right one
+  // up instead.
+  var up = document.getElementById('updNudge');
+  if (up) {
+    if (up.getAttribute('data-tag') === info.tag) return;  // already correct
+    up.remove();
+  }
 
   var mb = info.apkSize ? (info.apkSize / 1048576).toFixed(1) + ' MB' : '';
   var n = document.createElement('div');
@@ -9737,6 +9748,7 @@ function maybeShowUpdateBanner() {
   n.id = 'updNudge';
   n.setAttribute('role', 'button');
   n.setAttribute('tabindex', '0');
+  n.setAttribute('data-tag', info.tag);   // so a later answer can tell it apart
   n.innerHTML = '<span class="upd-nudge-icon">&#8635;</span>'
     + '<span class="upd-nudge-text">'
     +   '<span class="upd-nudge-title">' + escHtml(info.tag) + ' is available</span>'
@@ -9768,6 +9780,10 @@ function _updApply(info) {
   if (!info || !_appVersion || info.code <= _appVersion.versionCode) {
     _updAvailable = null;
     _updMarkDrawer(null);
+    // A remembered answer can be contradicted by the live one — a release
+    // pulled, or one that turns out not to be newer after all. Leaving its
+    // notice on screen would offer something that is no longer on offer.
+    _updHideNudge(document.getElementById('updNudge'));
     return;
   }
   _updAvailable = info;
