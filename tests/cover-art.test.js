@@ -353,87 +353,34 @@ describe('finding the cover', () => {
   });
 });
 
-// What the archive holds for a record is whatever somebody uploaded, and for
-// some records that is a small soft scan. The size is the only thing that says
-// whether it is worth keeping, and a 120px preview tile cannot show it.
-describe('saying how good the cover actually is', () => {
-  const found = {
-    releases: [{
-      id: 'rel-1', title: 'Illmatic', score: 100,
-      'release-group': { id: '28298e2c-4d70-3eed-a0f5-a3280c662b3d' },
-    }],
-  };
-  const lookup = fetchImage => load(['_coverArtIds', 'lookupCoverArt'], {
-    NativeBridge: { isNative: () => true, fetchImage },
-    _mbFetch: () => Promise.resolve(found),
-    COVER_ART_SIZE: 1200,
-    showToast: () => {},
-  }).lookupCoverArt;
-
-  it('carries the size back from the plugin', async () => {
-    const got = await lookup(() => Promise.resolve({
-      found: true, data: 'data:image/jpeg;base64,AAA', width: 1200, height: 1200,
-    }))({ artist: 'Nas', album: 'Illmatic' });
-    expect(got.width).toBe(1200);
-  });
-
-  it('does not invent a size when the plugin reports none', async () => {
-    const got = await lookup(() => Promise.resolve({
-      found: true, data: 'data:image/jpeg;base64,AAA',
-    }))({ artist: 'Nas', album: 'Illmatic' });
-    expect(got.width).toBe(0);
-  });
-
-  it('offers the web search when what it found is too small to be worth it', () => {
+// A cover has to come back looking like one chosen from the phone, with no
+// questions asked on the way. Shape and size are the app's problem to solve,
+// not a decision to hand back to the person mid-task.
+describe('squaring a found cover without asking anything', () => {
+  it('asks only about replacing art that is already there', () => {
     const menu = extract('openCoverArtMenu');
-    expect(menu).toMatch(/found\.width < 500/);
-    // Applied first, then the offer: a soft cover still beats none, so the
-    // offer must not be a gate on keeping it.
+    const confirms = menu.match(/confirm\(/g) || [];
+    // One for "there is already a cover here", one for "not in the database,
+    // search the web instead". Nothing about shape, size or quality.
+    expect(confirms.length).toBe(2);
+    expect(menu).toMatch(/Replace it with the one just found\?/);
+    expect(menu).not.toMatch(/not square/);
+    expect(menu).not.toMatch(/parental advisory/i);
+    expect(menu).not.toMatch(/will look soft/);
+  });
+
+  it('does not put a pixel count in front of the replace decision', () => {
+    const menu = extract('openCoverArtMenu');
+    const at = menu.indexOf('Replace it with the one just found?');
+    expect(at).toBeGreaterThan(-1);
+    expect(menu.slice(0, at)).not.toMatch(/px'/);
+  });
+
+  it('applies what it found without a second question after it', () => {
+    const menu = extract('openCoverArtMenu');
     const apply = menu.indexOf('opts.apply(found.data)');
-    const warn = menu.indexOf('found.width < 500');
     expect(apply).toBeGreaterThan(-1);
-    expect(warn).toBeGreaterThan(apply);
-    expect(menu.slice(warn)).toMatch(/searchCoverArtOnWeb\(song\)/);
-  });
-
-  // A cover is square. One that is not is somebody's scan with extra around
-  // it, and squaring it takes a slice off each side — exactly where a parental
-  // advisory mark sits. Nothing may be cut without asking first.
-  it('carries the shape it arrived in, before anything was cut off', async () => {
-    const got = await lookup(() => Promise.resolve({
-      found: true, data: 'data:image/jpeg;base64,AAA',
-      width: 676, height: 676, srcWidth: 1200, srcHeight: 676,
-    }))({ artist: 'Nas', album: 'Illmatic' });
-    expect(got.srcWidth).toBe(1200);
-    expect(got.srcHeight).toBe(676);
-  });
-
-  it('asks before cutting the sides off a cover that is not square', () => {
-    const menu = extract('openCoverArtMenu');
-    expect(menu).toMatch(/srcWidth && found\.srcHeight/);
-    expect(menu).toMatch(/parental advisory/i);
-    // The question has to come before the art is applied, not after.
-    const ask = menu.indexOf('not square');
-    const apply = menu.indexOf('opts.apply(found.data)');
-    expect(ask).toBeGreaterThan(-1);
-    expect(apply).toBeGreaterThan(ask);
-    // Declining must stop it being used, not merely add a second prompt.
-    expect(menu.slice(ask, apply)).toMatch(/searchCoverArtOnWeb\(song\);\s*return;/);
-  });
-
-  it('does not nag about a percent or two of scanning slop', () => {
-    const menu = extract('openCoverArtMenu');
-    const tol = menu.match(/longest \* (0?\.\d+)/);
-    expect(tol, 'the squareness check has no tolerance').toBeTruthy();
-    const t = Number(tol[1]);
-    expect(t).toBeGreaterThan(0);
-    expect(t).toBeLessThanOrEqual(0.05);
-  });
-
-  it('puts the size in front of the replace decision too', () => {
-    const menu = extract('openCoverArtMenu');
-    const confirmAt = menu.indexOf('Replace it with the one just found?');
-    expect(menu.slice(0, confirmAt)).toMatch(/px/);
+    expect(menu.slice(apply)).not.toMatch(/confirm\(/);
   });
 });
 
@@ -556,22 +503,44 @@ describe('the native side', () => {
   // does not generate, was most of them — was stored at whatever shape it
   // arrived in, and a cover wider than it is tall then gets cropped by the
   // layout at display time, with its own title sliced off the edge.
-  it('squares every picture, not only the oversized ones', () => {
+  it('squares every picture, whatever size it came in at', () => {
     const body = fetchImageBody();
-    expect(body).toMatch(/if \(w != h\)/);
+    // Squaring is not a size optimisation and must not sit inside a size test
+    // — that was the bug that let a non-square cover through at all.
     expect(body).not.toMatch(/if \(w > reqSize \|\| h > reqSize\)/);
-    // The crop must not sit inside any size test.
     const crop = body.indexOf('createBitmap(');
     const guard = body.lastIndexOf('if (', crop);
     expect(body.slice(guard, crop)).not.toMatch(/reqSize/);
   });
 
-  it('never enlarges a small scan', () => {
+  // Squaring a picture means losing something: either the long sides are cut
+  // off or the short one is stretched. Most archive scans are barely out of
+  // square — the album this was reported against is 600 by 550 — and cutting
+  // 50px off those sides takes the end of the title and whatever sits in the
+  // corners with it. Stretching that closed is invisible and loses nothing.
+  it('stretches a nearly-square cover rather than cutting its corners off', () => {
+    const body = fetchImageBody();
+    const crop = body.indexOf('createBitmap(');
+    const guard = body.lastIndexOf('if (', crop);
+    const cond = body.slice(guard, crop);
+    const tol = cond.match(/longest \* (0?\.\d+)f?/);
+    expect(tol, 'the crop is not gated on how far out of square it is').toBeTruthy();
+    const t = Number(tol[1]);
+    expect(t).toBeGreaterThanOrEqual(0.1);
+    expect(t).toBeLessThanOrEqual(0.25);
+  });
+
+  // The phone picker always draws into a canvas of exactly its target size,
+  // enlarging when it has to. A found cover that stopped short came out a
+  // different size from a chosen one and looked out of place beside it.
+  it('always lands on exactly the size asked for, the way the picker does', () => {
     const body = fetchImageBody();
     const scale = body.indexOf('createScaledBitmap(');
     expect(scale).toBeGreaterThan(-1);
     const guard = body.lastIndexOf('if (', scale);
-    expect(body.slice(guard, scale)).toMatch(/min > reqSize/);
+    // No size condition between the last `if (` and the scale call.
+    expect(body.slice(guard, scale)).not.toMatch(/min > reqSize|shortest > reqSize/);
+    expect(body).toMatch(/createScaledBitmap\(sq, reqSize, reqSize, true\)/);
   });
 
   it('decodes big originals down rather than whole', () => {
@@ -598,13 +567,24 @@ describe('the native side', () => {
   // anything that is not already one — so a cover wider than it was tall came
   // out squeezed upwards and soft rather than simply cropped. This is the path
   // every piece of embedded art takes, including art other taggers wrote.
-  it('crops embedded art to square rather than stretching it', () => {
+  it('squares embedded art the same way, on the way to the screen', () => {
     const body = javaBody('readAlbumArt');
-    expect(body).toMatch(/if \(bw != bh\)/);
     const crop = body.indexOf('createBitmap(');
     const scale = body.indexOf('createScaledBitmap(');
     expect(crop, 'readAlbumArt never crops').toBeGreaterThan(-1);
     expect(scale).toBeGreaterThan(crop);
+    // The same tolerance fetchImage uses, so a cover does not change shape
+    // between being stored and being shown.
+    const guard = body.lastIndexOf('if (', crop);
+    expect(body.slice(guard, crop)).toMatch(/bLong \* 0?\.\d+f?/);
+  });
+
+  it('uses one tolerance for both paths, not two that can drift', () => {
+    const fetchTol = fetchImageBody().match(/longest \* (0?\.\d+)f?/);
+    const readTol = javaBody('readAlbumArt').match(/bLong \* (0?\.\d+)f?/);
+    expect(fetchTol).toBeTruthy();
+    expect(readTol).toBeTruthy();
+    expect(readTol[1]).toBe(fetchTol[1]);
   });
 
   it('stays on https through every hop', () => {
