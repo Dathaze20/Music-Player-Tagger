@@ -11264,85 +11264,21 @@ window.addEventListener('pagehide', saveUIState);
 
 restoreUIState();
 
-// ─── The opening ───
-//
-// On a large library the first paint can only show the part that fits in
-// localStorage — about two thousand songs — and IndexedDB corrects it a moment
-// later. The counts visibly climb: 2,000 songs, then 15,504. It looks like the
-// app losing and finding the library rather than finishing loading it.
-//
-// Two earlier releases tried holding the first paint back until the full
-// library was in. That worked, and was reverted, because it bought the right
-// counts with about a second of EMPTY screen, and an app that shows nothing
-// for a second reads as broken.
-//
-// So hold the paint, and fill the second. Android's splash already shows the
-// launcher icon on this exact colour; the page carries on from there with the
-// same icon and lets go once the library is whole. Three rules keep it from
-// becoming the problem it is solving:
-//
-//   · only when there is a cached library to wait for. On a first run the
-//     scan takes far longer than any intro should, and "Finding Your Music"
-//     is the honest screen for that.
-//   · a floor, so a fast open is an intro rather than a flicker.
-//   · a ceiling, so nothing that goes wrong downstream can strand the launch
-//     behind it.
-var INTRO_MIN_MS = 700;
-var INTRO_MAX_MS = 5000;
-var _introEl   = document.getElementById('intro');
-var _introBar  = document.getElementById('introBar');
-var _introFrom = Date.now();
-var _introOver = false;
-var _introTimer = null;
-
-function introSkip() {
-  // Straight out, no fade: used when there is nothing to wait for, so the
-  // library is on screen as fast as it ever was.
-  _introOver = true;
-  if (_introTimer) { clearTimeout(_introTimer); _introTimer = null; }
-  if (_introEl && _introEl.parentNode) _introEl.parentNode.removeChild(_introEl);
-  _introEl = _introBar = null;
-}
-
-function introStep(frac) {
-  if (!_introBar) return;
-  try { _introBar.style.width = Math.max(0, Math.min(1, frac)) * 100 + '%'; } catch (e) {}
-}
-
-function introDone() {
-  if (_introOver || !_introEl) return;
-  _introOver = true;
-  if (_introTimer) { clearTimeout(_introTimer); _introTimer = null; }
-  introStep(1);
-  var wait = Math.max(0, INTRO_MIN_MS - (Date.now() - _introFrom));
-  setTimeout(function() {
-    // Two frames, so the corrected counts are painted underneath before the
-    // cover starts coming off. Fading onto a half-drawn list would show the
-    // very flicker this is here to prevent.
-    requestAnimationFrame(function() { requestAnimationFrame(function() {
-      if (!_introEl) return;
-      _introEl.className = 'intro-going';
-      setTimeout(function() {
-        if (_introEl && _introEl.parentNode) _introEl.parentNode.removeChild(_introEl);
-        _introEl = _introBar = null;
-      }, 380);
-    }); });
-  }, wait);
-}
-
-(function introBegin() {
-  if (!_introEl) return;
-  var expected = parseInt(localStorage.getItem('muzio_library_count') || '0', 10);
-  // Nothing cached to wait for — first run, or a library that was cleared.
-  if (!(expected > 0)) { introSkip(); return; }
-  introStep(0.08);
-  _introTimer = setTimeout(function() { _introTimer = null; introDone(); }, INTRO_MAX_MS);
-})();
-
 // ─── First paint ───
-// Straight away, with whatever is in memory. On a cold start with a cached
-// library this is drawn behind the opening above; on a first run it is what
-// the user sees immediately.
+// Straight away, with whatever is in memory: the part of the library that fits
+// in localStorage goes up now, and IndexedDB corrects it a moment later.
+//
+// THREE releases have now tried to stop the counts climbing while you watch.
+// Two held the first paint back and were reverted for buying the right counts
+// with a second of empty screen. The third (v1.9.32) filled that second with
+// an opening on the app icon; it measured perfectly in a browser and was worse
+// on a real phone — the app showed through before the cover did, so it read as
+// an extra transition rather than a smoother one, and the counts still moved
+// afterwards.
+//
+// Whatever is wrong is in how this particular WebView paints a launch, and
+// that is not something a desktop browser reproduces. Do not try a fourth
+// time without a way to see what the device actually does.
 render();
 
 // Load edits store first so they're ready to apply on top of any data source.
@@ -11352,7 +11288,6 @@ loadAllEdits().then(function(edits) {
   // Apply on top of whatever localStorage loaded synchronously (fast startup path)
   applyEditsToSongs();
   scheduleStartupRender();
-  introStep(0.4);          // edits in; the library itself is the long part
   return loadLibraryIDB();
 }).then(function(saved) {
   if (saved && saved.length > 0 && saved.length >= songs.length) {
@@ -11387,16 +11322,10 @@ loadAllEdits().then(function(edits) {
   primeRestoredSong();
   repairGenres();   // once, silently, now the whole library is here
   scheduleStartupRender(); // the library is whole — redraw, once
-  // The counts on screen are right from here on, which is the whole reason
-  // the opening was held. Let go of it.
-  introDone();
   nativeAutoScan();
 }).catch(function() {
   _idbLoading = false;
   applyEditsToSongs();
-  // Whatever is on screen is as good as it is going to get. Holding the
-  // opening over a failure would turn a wrong count into a stuck app.
-  introDone();
   nativeAutoScan();   // IndexedDB failed; the preview on screen is what there is
 });
 
@@ -11407,7 +11336,6 @@ loadAllEdits().then(function(edits) {
 setTimeout(function() {
   if (!_idbLoading) return;
   _idbLoading = false;
-  introDone();
   nativeAutoScan();
 }, 4000);
 
