@@ -7,6 +7,17 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.34
+
+- **Opening is back exactly as it was.** The splash theme change left in by
+  v1.9.33 was the last piece of this still in the app, and it made the launch
+  blink more rather than less. It is gone. Every file involved in starting the
+  app — the page, the launch theme, the manifest, the activity — is now
+  byte-for-byte what it was in v1.9.31: icon, about a second of rendering,
+  then your songs.
+- Nothing else changed. The ringtone pill and everything from v1.9.31 onward
+  stays as it is.
+
 ## v1.9.33
 
 - **The opening screen from v1.9.32 is gone.** It held the app behind the
