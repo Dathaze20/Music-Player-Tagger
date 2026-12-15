@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        The app's own background. Android's splash and the first frame the page
+        paints are both this colour, so the handover between them is not
+        something you can see happen.
+    -->
+    <color name="splashBackground">#1a1f2e</color>
+</resources>

@@ -14,8 +14,68 @@
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css">
+  <!--
+    The opening, inline so it is painted on the first frame rather than after
+    a stylesheet has been fetched. Android's own splash shows the launcher
+    icon on this same colour, so the handover from one to the other is not
+    meant to be visible: it should read as a single intro that holds until
+    the library is actually ready.
+  -->
+  <style>
+    #intro {
+      position: fixed; inset: 0; z-index: 9000;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      background: #1a1f2e;
+      opacity: 1; transition: opacity 0.34s ease;
+    }
+    #intro.intro-going { opacity: 0; }
+    .intro-icon {
+      width: 132px; height: 132px; border-radius: 30px; display: block;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55),
+                  0 0 0 1px rgba(255, 255, 255, 0.06);
+      animation: introRise 0.62s cubic-bezier(0.2, 0.9, 0.3, 1) both,
+                 introBreathe 2.8s ease-in-out 0.62s infinite;
+    }
+    .intro-name {
+      margin-top: 20px; font-size: 22px; font-weight: 700; letter-spacing: 0.3px;
+      color: #00a89e;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      animation: introFade 0.5s ease 0.26s both;
+    }
+    /* A real measure of the three things the opening is waiting for, not a
+       decoration that runs on a timer. */
+    .intro-bar {
+      margin-top: 22px; width: 132px; height: 3px; border-radius: 3px;
+      background: rgba(255, 255, 255, 0.10); overflow: hidden;
+      animation: introFade 0.5s ease 0.34s both;
+    }
+    .intro-bar > i {
+      display: block; height: 100%; width: 0%; border-radius: 3px;
+      background: #00a89e; transition: width 0.3s ease;
+    }
+    @keyframes introRise {
+      from { opacity: 0; transform: scale(0.82) translateY(10px); }
+      to   { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    @keyframes introBreathe {
+      0%, 100% { transform: scale(1); }
+      50%      { transform: scale(1.035); }
+    }
+    @keyframes introFade { from { opacity: 0; } to { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      .intro-icon, .intro-name, .intro-bar { animation: none; }
+      .intro-bar > i { transition: none; }
+    }
+  </style>
 </head>
 <body>
+
+<div id="intro">
+  <img class="intro-icon" src="icon-512.png" alt="">
+  <div class="intro-name">My Music</div>
+  <div class="intro-bar"><i id="introBar"></i></div>
+</div>
 
 <div class="app" id="app">
 
