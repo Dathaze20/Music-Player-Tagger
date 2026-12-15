@@ -7,6 +7,27 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.32
+
+- **A proper opening, instead of watching the numbers climb.** On a big
+  library the app could only show the first couple of thousand songs
+  immediately — the rest lives in a second store that takes a moment to read —
+  so the counts jumped from 2,000 songs to 15,504 while you watched. It now
+  opens on your app icon, holds for the moment it takes to load, and lets go
+  once the real numbers are on screen. Android's own splash was changed to the
+  same colour and the same icon, so the two run together as one opening with
+  no white flash in between.
+- **It never holds you up.** The first run after installing skips it entirely,
+  because a fresh scan takes far longer than any intro should. After that it
+  waits at most five seconds, lets go the instant the library is ready, and
+  lets go anyway if anything goes wrong — so it can never leave you staring at
+  a logo.
+- **The ringtone pill fits on one line.** At a large system font on a narrow
+  screen it was breaking "In use as your notification sound" across three
+  lines, and the menu row was cutting itself off at "Use as ringto…". The pill
+  now reads "✓ In use — tap to remove" or "○ Not in use — tap to set", and the
+  menu row wraps instead of truncating.
+
 ## v1.9.31
 
 - **The ringtone mark finally works — here is what was actually wrong.** The
