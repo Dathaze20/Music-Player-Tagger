@@ -5933,11 +5933,15 @@ function openRingtoneTrimmer(song, kind) {
       pill.disabled = true;
       return;
     }
+    // Short enough to stay on one line on a small screen at a large system
+    // font. Naming the kind here as well cost three lines on a 300px-wide
+    // phone, and the card's own title already says which of the three this
+    // is, so the pill does not repeat it.
     pill.innerHTML = on
-      ? '<span class="rt-pill-mark">✓</span> In use as your ' + escHtml(what)
+      ? '<span class="rt-pill-mark">✓</span><span class="rt-pill-state">In use</span>'
         + '<span class="rt-pill-hint">tap to remove</span>'
-      : '<span class="rt-pill-mark">○</span> Not your ' + escHtml(what)
-        + '<span class="rt-pill-hint">' + (_rtBuffer ? 'tap to use this cut' : 'reading the song…') + '</span>';
+      : '<span class="rt-pill-mark">○</span><span class="rt-pill-state">Not in use</span>'
+        + '<span class="rt-pill-hint">' + (_rtBuffer ? 'tap to set' : 'reading the song…') + '</span>';
     // Turning it off never needs the audio; turning it on does.
     pill.disabled = !on && !_rtBuffer;
   }

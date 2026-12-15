@@ -205,11 +205,29 @@ describe('the pill', () => {
 
   it('says which state it is in and what a tap will do', () => {
     const render = block(trimmer, 'function renderPill(');
-    expect(render).toMatch(/In use as your/);
-    expect(render).toMatch(/Not your/);
+    expect(render).toMatch(/>In use</);
+    expect(render).toMatch(/>Not in use</);
     expect(render).toMatch(/tap to remove/);
-    expect(render).toMatch(/tap to use this cut/);
+    expect(render).toMatch(/tap to set/);
     expect(render).toMatch(/classList\.toggle\('on', on\)/);
+  });
+
+  it('keeps the wording short enough for one line on a small screen', () => {
+    // "In use as your notification sound" broke across three lines on a
+    // 300px-wide screen at a large system font. The card's title already
+    // names the kind, so the pill must not repeat it.
+    const render = block(trimmer, 'function renderPill(');
+    expect(render).not.toMatch(/In use as your/);
+    expect(render).not.toMatch(/rt-pill-state[^<]*<\/span>' \+ escHtml\(what\)/);
+    // and neither half may break mid-phrase
+    expect(CSS).toMatch(/\.rt-pill-state \{ white-space: nowrap; \}/);
+    expect(CSS).toMatch(/\.rt-pill\s*\{[^}]*flex-wrap: wrap/);
+  });
+
+  it('lets a badged sheet row wrap rather than cut itself off', () => {
+    // "Use as ringto…" was an ellipsis winning an argument with a badge.
+    expect(CSS).not.toMatch(/\.bs-item\.has-badge \.bs-label \{[^}]*text-overflow: ellipsis/);
+    expect(CSS).toMatch(/\.bs-item\.has-badge \.bs-label \{[^}]*overflow-wrap: break-word/);
   });
 
   it('turns it off when on and on when off', () => {
