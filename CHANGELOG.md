@@ -7,6 +7,19 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.33
+
+- **The opening screen from v1.9.32 is gone.** It held the app behind the
+  icon until the library was loaded so the counts would be right first time.
+  It measured perfectly in a browser and was worse on a real phone: the app
+  showed through before the cover did, so it added a transition instead of
+  removing one, and the counts still moved afterwards. Opening goes back to
+  what it was in v1.9.31 — straight to the library, counts settling a moment
+  later.
+- **Android's splash stays dark.** That part was a separate change and is
+  worth keeping: the launch used to flash white before a dark app, and now it
+  shows the app icon on the app's own background.
+
 ## v1.9.32
 
 - **A proper opening, instead of watching the numbers climb.** On a big
