@@ -16,7 +16,15 @@
     </style>
 
 
+    <!--
+        The splash shows the launcher icon on the app's own background rather
+        than on the system default, which was a white flash in front of a dark
+        app. The page then opens on the same colour with the same icon, so the
+        two are meant to read as one opening rather than as a blink and a jump.
+    -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/splashBackground</item>
+        <item name="android:windowBackground">@color/splashBackground</item>
+        <item name="android:background">@color/splashBackground</item>
     </style>
 </resources>
