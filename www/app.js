@@ -11276,9 +11276,20 @@ restoreUIState();
 // an extra transition rather than a smoother one, and the counts still moved
 // afterwards.
 //
+// A fourth change touched only the launch theme — the splash background and
+// the window background — on the reasoning that a dark splash in front of a
+// dark app could only be smoother than a white one. On the phone it made the
+// launch blink noticeably more, so that came out too and the theme is back to
+// the single line it had.
+//
 // Whatever is wrong is in how this particular WebView paints a launch, and
-// that is not something a desktop browser reproduces. Do not try a fourth
-// time without a way to see what the device actually does.
+// that is not something a desktop browser reproduces. Nothing here, in
+// index.html, or in the launch theme should be touched again without a way to
+// see what the device actually does — four attempts have now been measured as
+// improvements and felt as regressions.
+//
+// What it is meant to do, and does: the icon, about a second of rendering,
+// then the library.
 render();
 
 // Load edits store first so they're ready to apply on top of any data source.
