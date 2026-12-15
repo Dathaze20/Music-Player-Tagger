@@ -5361,13 +5361,16 @@ function openNowPlayingMenu() {
         action: function() { openSleepTimerSheet(); } },
       'divider',
       { icon: songIsRingtone(menuSong, 'ringtone') ? '&#10003;' : '&#128241;',
-        label: 'Use as ringtone' + (songIsRingtone(menuSong, 'ringtone') ? ' \u2014 in use' : ''),
+        label: 'Use as ringtone',
+        badge: songIsRingtone(menuSong, 'ringtone') ? '\u2713 in use' : '',
         action: function() { openRingtoneTrimmer(menuSong, 'ringtone'); } },
       { icon: songIsRingtone(menuSong, 'notification') ? '&#10003;' : '&#128276;',
-        label: 'Use as notification sound' + (songIsRingtone(menuSong, 'notification') ? ' \u2014 in use' : ''),
+        label: 'Use as notification sound',
+        badge: songIsRingtone(menuSong, 'notification') ? '\u2713 in use' : '',
         action: function() { openRingtoneTrimmer(menuSong, 'notification'); } },
       { icon: songIsRingtone(menuSong, 'alarm') ? '&#10003;' : '&#9200;',
-        label: 'Use as alarm' + (songIsRingtone(menuSong, 'alarm') ? ' \u2014 in use' : ''),
+        label: 'Use as alarm',
+        badge: songIsRingtone(menuSong, 'alarm') ? '\u2713 in use' : '',
         action: function() { openRingtoneTrimmer(menuSong, 'alarm'); } }
     ]
   );
@@ -5399,15 +5402,55 @@ var _pendingRingtone = null;
 // moment behind rather than blocking on a native call.
 var _ringtoneStatus = { ringtone: '', notification: '', alarm: '' };
 
+// What the two sides of the comparison actually held, last time we asked.
+// Shown in Ringtone & Alerts. Nobody needs to read a content URI to use a
+// music player, but when the mark is wrong these are the only two values
+// that say why, and they beat another round of guessing.
+var _ringtoneDebug = {};
+
+// The note also lives on disk. The native answer is the better source when it
+// is available, but it has been wrong on at least one real phone, and the one
+// thing worse than a mark that lags is a mark that disappears on restart.
+var RT_STATUS_LS = 'mymusic_ringtone_status';
+
+function _loadRingtoneStatus() {
+  try {
+    var raw = localStorage.getItem(RT_STATUS_LS);
+    if (!raw) return;
+    var saved = JSON.parse(raw);
+    if (!saved || typeof saved !== 'object') return;
+    ['ringtone', 'notification', 'alarm'].forEach(function(k) {
+      if (typeof saved[k] === 'string') _ringtoneStatus[k] = saved[k];
+    });
+  } catch (e) {}
+}
+
+function _saveRingtoneStatus() {
+  try { localStorage.setItem(RT_STATUS_LS, JSON.stringify(_ringtoneStatus)); } catch (e) {}
+}
+
 function refreshRingtoneStatus() {
   if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative() ||
       !NativeBridge.getRingtoneStatus) return;
   NativeBridge.getRingtoneStatus().then(function(st) {
     if (!st) return;
-    var changed = st.ringtone !== _ringtoneStatus.ringtone
-               || st.notification !== _ringtoneStatus.notification
-               || st.alarm !== _ringtoneStatus.alarm;
-    _ringtoneStatus = st;
+    var changed = false;
+    ['ringtone', 'notification', 'alarm'].forEach(function(k) {
+      var state = st[k + 'State'];
+      var next;
+      if (state === 'ours')          next = st[k] || '';
+      else if (state === 'replaced') next = '';          // something else holds it
+      else if (state === 'none')     next = '';          // we never set one
+      // "unreadable", or an older build that sends no state at all: keep what
+      // we already believe. A failed read is not an answer, and treating it as
+      // one is how the mark used to vanish the moment the menu was opened.
+      else                           next = _ringtoneStatus[k];
+      if (typeof next !== 'string') next = '';
+      if (next !== _ringtoneStatus[k]) { _ringtoneStatus[k] = next; changed = true; }
+      _ringtoneDebug[k] = { state: state || 'unknown',
+                            set: st[k + 'Set'] || '', now: st[k + 'Now'] || '' };
+    });
+    if (changed) _saveRingtoneStatus();
     // The menu is built the instant this is asked for, so the answer always
     // arrives after it is on screen. Without this, the first open after
     // setting a ringtone shows no mark and the mark only turns up on the
@@ -5430,13 +5473,31 @@ function _bsIsNowPlayingMenu() {
 function noteRingtoneLocally(song, kind) {
   if (!song || !RINGTONE_KINDS[kind]) return;
   _ringtoneStatus[kind] = song.contentUri || '';
+  _saveRingtoneStatus();
+}
+
+function clearRingtoneLocally(kind) {
+  if (!RINGTONE_KINDS[kind]) return;
+  _ringtoneStatus[kind] = '';
+  _saveRingtoneStatus();
+}
+
+// One song, written two ways. MediaStore answers to both "external" and
+// "external_primary" for the one volume, and Android can put the user on the
+// authority, so the row id is the part worth comparing.
+function _rtUriKey(uri) {
+  if (!uri) return '';
+  var m = String(uri).match(/^content:\/\/(?:\d+@)?media\/[^/]+\/(.*)$/);
+  return m ? 'media/' + m[1] : String(uri);
 }
 
 // True when this song is what that sound currently plays — whether it was
 // set whole or trimmed, since the clip carries the song it came from.
 function songIsRingtone(song, kind) {
   if (!song || !song.contentUri) return false;
-  return _ringtoneStatus[kind] === song.contentUri;
+  var mine = _ringtoneStatus[kind];
+  if (!mine) return false;
+  return mine === song.contentUri || _rtUriKey(mine) === _rtUriKey(song.contentUri);
 }
 
 // ─── "Hey Google, play … from My Music" ───
@@ -5823,6 +5884,11 @@ function openRingtoneTrimmer(song, kind) {
   card.innerHTML =
       '<div class="rt-title">Trim your ' + escHtml(what) + '</div>'
     + '<div class="rt-song">' + escHtml(song.title || 'This song') + '</div>'
+    // The in-use pill. Always here, in both states, and it is the switch as
+    // well as the sign — on to turn it off, off to turn it on. A button that
+    // only appears once something is true reads as a button that is broken,
+    // which is exactly how the old conditional "Remove" button read.
+    + '<button class="rt-pill" id="rtPill" type="button"></button>'
     + '<div class="rt-stage" id="rtStage">'
     +   '<div class="rt-loading" id="rtLoading">Reading the song…</div>'
     +   '<canvas id="rtWave" class="rt-wave hidden"></canvas>'
@@ -5839,13 +5905,7 @@ function openRingtoneTrimmer(song, kind) {
     + '<div class="rt-actions rt-actions-main">'
     +   '<button class="rt-btn rt-cancel" id="rtCancel">Cancel</button>'
     +   '<button class="rt-btn rt-ok" id="rtSave" disabled>Set as ' + escHtml(what) + '</button>'
-    + '</div>'
-    // Only when this song is the one in use. Undoing belongs where the doing
-    // happened: being told the way out is three taps away in another menu is
-    // the same as not having one.
-    + (songIsRingtone(song, kind)
-        ? '<button class="rt-btn rt-remove" id="rtRemove">Remove as ' + escHtml(what) + '</button>'
-        : '');
+    + '</div>';
   document.body.appendChild(overlay);
   document.body.appendChild(card);
 
@@ -5861,14 +5921,42 @@ function openRingtoneTrimmer(song, kind) {
   overlay.onclick = close;
   card.querySelector('#rtCancel').onclick = close;
 
-  var removeBtn = card.querySelector('#rtRemove');
-  if (removeBtn) removeBtn.onclick = function() {
-    close();
-    // Put back what was there before this song took the place, which is what
-    // "remove" means to the person asking. Where there is nothing to put
-    // back, resetRingtoneKind hands over to Android's picker rather than
-    // guessing at a default.
-    resetRingtoneKind(kind);
+  // ── The pill ──
+  var pill = card.querySelector('#rtPill');
+  var pillBusy = false;
+
+  function renderPill() {
+    var on = songIsRingtone(song, kind);
+    pill.classList.toggle('on', on);
+    if (pillBusy) {
+      pill.textContent = 'Working…';
+      pill.disabled = true;
+      return;
+    }
+    pill.innerHTML = on
+      ? '<span class="rt-pill-mark">✓</span> In use as your ' + escHtml(what)
+        + '<span class="rt-pill-hint">tap to remove</span>'
+      : '<span class="rt-pill-mark">○</span> Not your ' + escHtml(what)
+        + '<span class="rt-pill-hint">' + (_rtBuffer ? 'tap to use this cut' : 'reading the song…') + '</span>';
+    // Turning it off never needs the audio; turning it on does.
+    pill.disabled = !on && !_rtBuffer;
+  }
+  renderPill();
+
+  pill.onclick = function() {
+    if (pillBusy) return;
+    if (songIsRingtone(song, kind)) {
+      // Put back what was there before this song took the place, which is what
+      // "remove" means to the person asking. Where there is nothing to put
+      // back, resetRingtoneKind hands over to Android's picker rather than
+      // guessing at a default.
+      pillBusy = true; renderPill();
+      var done = resetRingtoneKind(kind);
+      var after = function() { pillBusy = false; if (!closed) renderPill(); };
+      if (done && done.then) done.then(after, after); else after();
+    } else {
+      doSet();
+    }
   };
 
   var from = 0, to = RT_DEFAULT_CLIP_S, dur = 0, peaks = null;
@@ -5942,37 +6030,65 @@ function openRingtoneTrimmer(song, kind) {
     setSongAs(song, kind);   // the old instant path, whole file, no new file
   };
 
-  card.querySelector('#rtSave').onclick = function() {
+  // Setting no longer closes the dialog. The pill above flips to "in use"
+  // where you are already looking, which is the whole point: the old flow set
+  // it, shut, and left you to go back in and hunt for a mark that had to
+  // survive a native round trip to exist at all.
+  function doSet() {
+    if (!_rtBuffer || pillBusy) return;
     var btn = card.querySelector('#rtSave');
     btn.disabled = true;
     btn.textContent = 'Saving…';
+    pillBusy = true; renderPill();
     rtStopPreview();
+
+    function settle() {
+      pillBusy = false;
+      if (closed) return;
+      btn.disabled = false;
+      btn.textContent = 'Set as ' + what;
+      renderPill();
+    }
+
     var wav;
     try {
       wav = rtEncodeWav(_rtBuffer, from, to);
     } catch (e) {
-      btn.disabled = false; btn.textContent = 'Set as ' + what;
+      settle();
       showToast('Could not cut that clip', 3000);
       return;
     }
     var name = (song.title || 'Clip').replace(/[^\w \-]+/g, '').slice(0, 40) || 'Clip';
+    var secs = (to - from).toFixed(0);
     NativeBridge.saveRingtoneClip(rtToBase64(wav), name, kind,
                                   song.contentUri || '').then(function(res) {
       if (res && res.needsPermission) {
-        close();
+        settle();
         showToast('Android needs permission first — use "Use as ' + what + '" once to grant it', 6000);
         return;
       }
-      close();
+      // The plugin now reads the setting back before answering. A false here
+      // means Android declined the change without raising an error, and
+      // saying "done" to that is how a feature looks broken rather than
+      // refused.
+      if (res && res.verified === false) {
+        settle();
+        showToast('Android would not take that clip as your ' + what
+          + ' — try "Whole song", or set it from Android’s own settings', 6500);
+        return;
+      }
       noteRingtoneLocally(song, kind);
-      showToast('✓ ' + (to - from).toFixed(0) + 's of ' + (song.title || 'that song')
+      settle();
+      showToast('✓ ' + secs + 's of ' + (song.title || 'that song')
         + ' is now your ' + what, 4000);
     }).catch(function(err) {
-      btn.disabled = false; btn.textContent = 'Set as ' + what;
+      settle();
       showToast('Could not set the ' + what + ': '
         + (err && err.message ? err.message : String(err)), 5000);
     });
-  };
+  }
+
+  card.querySelector('#rtSave').onclick = doSet;
 
   // Read the file and decode it. Everything above is waiting on this.
   fetch(song.url).then(function(r) { return r.arrayBuffer(); }).then(function(buf) {
@@ -6000,6 +6116,7 @@ function openRingtoneTrimmer(song, kind) {
     ['rtPreview', 'rtWhole', 'rtSave'].forEach(function(id) {
       card.querySelector('#' + id).disabled = false;
     });
+    renderPill();   // "reading the song…" becomes "tap to use this cut"
     redraw();
   }).catch(function() {
     if (closed) return;
@@ -6037,6 +6154,11 @@ function setSongAs(song, kind) {
       }
       return;
     }
+    if (res && res.verified === false) {
+      showToast('Android would not take that song as your ' + what
+        + ' — set it from Android’s own settings', 6000);
+      return;
+    }
     noteRingtoneLocally(song, kind);
     showToast('✓ ' + song.title + ' is now your ' + what);
   }).catch(function(err) {
@@ -6053,12 +6175,14 @@ function setSongAs(song, kind) {
 // that. Where there is nothing remembered, Android's own picker is the honest
 // answer — it has the phone's ringtones, its default, and Silent.
 function resetRingtoneKind(kind) {
-  if (!_ringtoneGuard(kind) || !NativeBridge.resetRingtone) return;
+  if (!_ringtoneGuard(kind) || !NativeBridge.resetRingtone) return null;
   var what = RINGTONE_KINDS[kind] || kind;
-  NativeBridge.resetRingtone(kind).then(function(res) {
+  // Returned so a caller holding something on screen — the trimmer's pill —
+  // can wait for the answer before redrawing itself.
+  return NativeBridge.resetRingtone(kind).then(function(res) {
     if (res && res.needsPermission) { _ringtonePermissionToast(); return; }
     if (res && res.restored) {
-      _ringtoneStatus[kind] = '';
+      clearRingtoneLocally(kind);
       showToast(res.silent
         ? '\u2713 Your ' + what + ' is silent again, as it was'
         : '\u2713 Your ' + what + ' is back to what it was before', 4000);
@@ -6085,13 +6209,53 @@ function openRingtoneKindSheet(kind) {
   ]);
 }
 
+// The song behind a sound, by its content URI, for the sheet's subtitles.
+function _ringtoneSongName(kind) {
+  var uri = _ringtoneStatus[kind];
+  if (!uri) return '';
+  var want = _rtUriKey(uri);
+  for (var i = 0; i < songs.length; i++) {
+    if (songs[i].contentUri === uri || _rtUriKey(songs[i].contentUri) === want) {
+      return songs[i].title || songs[i].name || '';
+    }
+  }
+  return 'a song from My Music';
+}
+
 function openRingtoneResetSheet() {
-  var rows = [
-    { icon: '&#128241;', label: 'Ringtone', action: function() { openRingtoneKindSheet('ringtone'); } },
-    { icon: '&#128276;', label: 'Notification sound', action: function() { openRingtoneKindSheet('notification'); } },
-    { icon: '&#9200;', label: 'Alarm sound', action: function() { openRingtoneKindSheet('alarm'); } }
-  ];
+  refreshRingtoneStatus();
+  var rows = ['ringtone', 'notification', 'alarm'].map(function(kind) {
+    var name = _ringtoneSongName(kind);
+    return {
+      icon: name ? '&#10003;'
+                 : (kind === 'ringtone' ? '&#128241;' : kind === 'notification' ? '&#128276;' : '&#9200;'),
+      label: (kind === 'ringtone' ? 'Ringtone'
+            : kind === 'notification' ? 'Notification sound' : 'Alarm sound')
+            + (name ? ' — ' + name : ''),
+      badge: name ? '✓ in use' : '',
+      action: function() { openRingtoneKindSheet(kind); }
+    };
+  });
+  // Last resort when the mark still looks wrong on some phone: the two values
+  // being compared, in plain sight, rather than another round of guessing at
+  // what a device did with a URI.
+  rows.push('divider');
+  rows.push({ icon: '&#8505;', label: 'What Android says is set',
+              action: showRingtoneDetails });
   openBottomSheet('Ringtone & alerts', rows);
+}
+
+function showRingtoneDetails() {
+  var lines = ['ringtone', 'notification', 'alarm'].map(function(kind) {
+    var d = _ringtoneDebug[kind] || {};
+    return (RINGTONE_KINDS[kind] || kind).toUpperCase() + '\n'
+      + '  My Music set: ' + (d.set || '(nothing)') + '\n'
+      + '  Android has:  ' + (d.now || '(nothing / silent)') + '\n'
+      + '  Reading:      ' + (d.state || 'not asked yet') + '\n'
+      + '  Song shown:   ' + (_ringtoneSongName(kind) || '(none)');
+  });
+  alert('Ringtone & alerts\n\n' + lines.join('\n\n')
+    + '\n\n"ours" means My Music set it and it is still in place.');
 }
 
 // Shared by all three: nothing here is worth saying twice.
@@ -6113,7 +6277,7 @@ function pickRingtoneKind(kind) {
   NativeBridge.pickRingtone(kind).then(function(r) {
     if (r && r.needsPermission) { _ringtonePermissionToast(); return; }
     if (r && r.picked) {
-      _ringtoneStatus[kind] = '';
+      clearRingtoneLocally(kind);
       showToast(r.silent ? '\u2713 Your ' + what + ' is now silent'
                          : '\u2713 Your ' + what + ' is set', 3000);
     }
@@ -6130,7 +6294,7 @@ function silenceRingtoneKind(kind) {
   var what = RINGTONE_KINDS[kind] || kind;
   NativeBridge.setRingtoneSilent(kind).then(function(r) {
     if (r && r.needsPermission) { _ringtonePermissionToast(); return; }
-    _ringtoneStatus[kind] = '';
+    clearRingtoneLocally(kind);
     showToast('\u2713 No ' + what + ' \u2014 silent', 3500);
   }).catch(function(err) {
     showToast('Could not silence the ' + what + ': ' + (err && err.message ? err.message : String(err)), 4000);
@@ -6248,7 +6412,12 @@ function openBottomSheet(headerHTML, items) {
     }
     var row = document.createElement('div');
     row.className = 'bs-item';
-    row.innerHTML = '<span class="bs-icon">' + item.icon + '</span><span class="bs-label">' + escHtml(item.label) + '</span>';
+    // An optional pill on the right of the row, for state the label should
+    // not have to carry in words — "in use", and anything like it later.
+    row.innerHTML = '<span class="bs-icon">' + item.icon + '</span><span class="bs-label">'
+      + escHtml(item.label) + '</span>'
+      + (item.badge ? '<span class="bs-badge">' + escHtml(item.badge) + '</span>' : '');
+    if (item.badge) row.classList.add('has-badge');
     row.onclick = function() { closeBottomSheet(); item.action(); };
     itemsEl.appendChild(row);
   });
@@ -11409,6 +11578,7 @@ setTimeout(checkPendingVoiceSearch, 1200);
 
 // Which song is which sound, read once at startup so the first time the menu
 // is opened it already knows rather than finding out just after.
+_loadRingtoneStatus();
 setTimeout(refreshRingtoneStatus, 1500);
 
 // Lock screen / notification controls

@@ -7,6 +7,41 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.31
+
+- **The ringtone mark finally works — here is what was actually wrong.** The
+  app wrote down the address of the clip it handed to Android, then later
+  asked Android what the ringtone was and compared the two as text. They are
+  never the same text. A trimmed clip is saved to a volume Android calls
+  `external_primary`, and the ringtone setting hands it back spelled
+  `external`, or with the phone's user number stuck on the front — the same
+  file, three different ways of writing it. The comparison said "that isn't
+  ours", the note was thrown away as out of date, and the song never showed as
+  in use. Worse, the menu you go through to reach the trim screen asks that
+  very question on its way open, so the correct note written a second earlier
+  was wiped on the way to the screen that needed it. The app now writes down
+  Android's own answer instead of its own request, and compares by which file
+  it is rather than by how it is spelled.
+- **A pill that shows it and switches it.** Instead of a Remove button that
+  only appeared once the song was already in use, the trim screen now always
+  carries one pill under the song name. Lit, with a check mark: "In use as
+  your ringtone — tap to remove". Dim: "Not your ringtone — tap to use this
+  cut". One tap either way.
+- **Setting a ringtone no longer closes the screen.** The pill lights up where
+  you are already looking, so there is nothing to go back into and check.
+- **The app now checks that Android took the change.** Android quietly ignores
+  a ringtone it does not like without reporting an error, which the app used
+  to celebrate as a success. It now reads the setting back and tells you if it
+  did not stick.
+- **"In use" is marked everywhere.** The Now Playing menu rows carry a check
+  pill, and Ringtone & alerts names the song each of the three sounds is
+  using.
+- **The mark survives a restart** and is no longer erased when the app simply
+  fails to read the setting — "I don't know" is not "no".
+- **Ringtone & alerts can show its working.** A new "What Android says is set"
+  entry prints what My Music set and what Android actually holds, for when
+  something still looks wrong.
+
 ## v1.9.30
 
 - **"Remove as ringtone", on the trim screen itself.** When the song you are

@@ -2120,10 +2120,14 @@ public class MediaStorePlugin extends Plugin {
 
             rememberRingtone(ctx, type);
             RingtoneManager.setActualDefaultRingtoneUri(ctx, type, item);
-            noteRingtoneSet(ctx, type, item, call.getString("sourceUri", ""));
+            boolean took = noteRingtoneSet(ctx, type, item, call.getString("sourceUri", ""));
 
             JSObject res = new JSObject();
             res.put("success", true);
+            // setActualDefaultRingtoneUri reports nothing when it declines —
+            // it logs and returns. Reading it back is the only way to know,
+            // and saying "done" when it is not is worse than saying nothing.
+            res.put("verified", took);
             res.put("uri", item.toString());
             res.put("bytes", bytes.length);
             call.resolve(res);
@@ -2166,6 +2170,8 @@ public class MediaStorePlugin extends Plugin {
 
     private static String setUriKey(int type)    { return "set_ringtone_" + type; }
     private static String setSourceKey(int type) { return "set_ringtone_src_" + type; }
+    private static String setIdKey(int type)     { return "set_ringtone_id_" + type; }
+    private static String setNameKey(int type)   { return "set_ringtone_name_" + type; }
 
     /**
      * Note what we set and which song it came from, so the menu can show a
@@ -2174,21 +2180,122 @@ public class MediaStorePlugin extends Plugin {
      * The clip the trimmer writes is its own file, so the ringtone's URI is
      * never the song's and comparing them would always say no. The source is
      * carried separately for that reason.
+     *
+     * What gets stored as "the URI we set" is deliberately NOT the URI we
+     * handed to Android. It is the one Android reports back afterwards.
+     *
+     * This is the whole bug that made the in-use mark never appear. Setting a
+     * trimmed clip hands over
+     *   content://media/external_primary/audio/media/123
+     * because that is the volume the clip is inserted into, while
+     * setActualDefaultRingtoneUri stores it through maybeAddUserId and the
+     * device may hand it back as
+     *   content://0@media/external_primary/audio/media/123
+     * or as .../external/... — the same sound under three spellings. Comparing
+     * the string we sent against the string we get back then always said "not
+     * ours", the note was thrown away as stale on the very next read, and the
+     * song never showed as in use. Recording Android's own answer compares
+     * like with like however this phone chooses to write it down.
+     *
+     * Returns false when Android did not take the change at all —
+     * setActualDefaultRingtoneUri gives no error, it just logs and returns, so
+     * a read-back is the only way to know.
      */
-    private void noteRingtoneSet(Context ctx, int type, Uri set, String sourceUri) {
+    private boolean noteRingtoneSet(Context ctx, int type, Uri set, String sourceUri) {
+        String asStored = "";
+        long   id       = ringtoneId(set);
+        String name     = "";
+        boolean took    = false;
+        try {
+            Uri now = RingtoneManager.getActualDefaultRingtoneUri(ctx, type);
+            took = ringtoneSameSound(ctx, set, now, "");
+            // Android's spelling wins where it agrees this is the right sound;
+            // ours is the fallback when it will not answer.
+            asStored = (took && now != null) ? now.toString() : (set == null ? "" : set.toString());
+            if (took && now != null && id < 0) id = ringtoneId(now);
+            name = displayNameOf(ctx, now != null ? now : set);
+        } catch (Exception ignored) {
+            asStored = set == null ? "" : set.toString();
+        }
         try {
             SharedPreferences.Editor e = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
-            e.putString(setUriKey(type), set == null ? "" : set.toString());
+            e.putString(setUriKey(type), asStored);
             e.putString(setSourceKey(type), sourceUri == null ? "" : sourceUri);
+            e.putLong(setIdKey(type), id);
+            e.putString(setNameKey(type), name == null ? "" : name);
             e.apply();
         } catch (Exception ignored) {}
+        return took;
     }
 
     private void forgetRingtoneSet(Context ctx, int type) {
         try {
             ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-               .remove(setUriKey(type)).remove(setSourceKey(type)).apply();
+               .remove(setUriKey(type)).remove(setSourceKey(type))
+               .remove(setIdKey(type)).remove(setNameKey(type)).apply();
         } catch (Exception ignored) {}
+    }
+
+    /**
+     * The row id at the end of a MediaStore URI, or -1 for anything else —
+     * a built-in ringtone under content://settings, say.
+     */
+    private static long ringtoneId(Uri uri) {
+        if (uri == null) return -1;
+        try {
+            String last = uri.getLastPathSegment();
+            return last == null ? -1 : Long.parseLong(last);
+        } catch (Exception e) { return -1; }
+    }
+
+    /**
+     * Two URIs can name one sound and still differ character for character:
+     * the user can be on the authority ("content://0@media/…") and MediaStore
+     * answers to both "external" and "external_primary" for the one volume.
+     * Reduce a URI to what actually identifies the row.
+     */
+    private static String ringtoneKey(Uri uri) {
+        if (uri == null) return "";
+        String auth = uri.getAuthority();
+        if (auth == null) auth = "";
+        int at = auth.indexOf('@');
+        if (at >= 0) auth = auth.substring(at + 1);
+        StringBuilder sb = new StringBuilder(auth);
+        java.util.List<String> seg = uri.getPathSegments();
+        for (int i = 0; i < seg.size(); i++) {
+            String s = seg.get(i);
+            if (i == 0 && "media".equals(auth) && "external_primary".equals(s)) s = "external";
+            sb.append('/').append(s);
+        }
+        return sb.toString();
+    }
+
+    private String displayNameOf(Context ctx, Uri uri) {
+        if (uri == null) return "";
+        try (android.database.Cursor c = ctx.getContentResolver().query(
+                uri, new String[]{ MediaStore.MediaColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                return n == null ? "" : n;
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    /**
+     * Is `now` the same sound as `set`? Three independent ways of saying yes,
+     * because one phone's spelling of a URI is not another's: the MediaStore
+     * row id, the reduced URI, and the file name on disk. Any one is enough.
+     */
+    private boolean ringtoneSameSound(Context ctx, Uri set, Uri now, String knownName) {
+        if (set == null || now == null) return false;
+        long a = ringtoneId(set), b = ringtoneId(now);
+        if (a >= 0 && a == b) return true;
+        String ka = ringtoneKey(set), kb = ringtoneKey(now);
+        if (!ka.isEmpty() && ka.equals(kb)) return true;
+        String want = (knownName == null || knownName.isEmpty())
+            ? displayNameOf(ctx, set) : knownName;
+        return !want.isEmpty() && want.equals(displayNameOf(ctx, now));
     }
 
     private void rememberRingtone(Context ctx, int type) {
@@ -2228,21 +2335,48 @@ public class MediaStorePlugin extends Plugin {
                         RingtoneManager.TYPE_ALARM };
         String[] names = { "ringtone", "notification", "alarm" };
         for (int i = 0; i < types.length; i++) {
-            String src = "";
+            String src = "", state = "none", setStr = "", nowStr = "";
             try {
                 SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                String weSet = prefs.getString(setUriKey(types[i]), null);
-                if (weSet != null) {
-                    Uri now = RingtoneManager.getActualDefaultRingtoneUri(ctx, types[i]);
-                    String nowStr = now == null ? "" : now.toString();
-                    if (weSet.equals(nowStr)) {
-                        src = prefs.getString(setSourceKey(types[i]), "");
+                setStr = prefs.getString(setUriKey(types[i]), "");
+                if (setStr == null) setStr = "";
+                Uri now = RingtoneManager.getActualDefaultRingtoneUri(ctx, types[i]);
+                nowStr = now == null ? "" : now.toString();
+
+                if (setStr.isEmpty()) {
+                    state = "none";
+                } else {
+                    Uri  set    = Uri.parse(setStr);
+                    long setId  = prefs.getLong(setIdKey(types[i]), -1);
+                    String want = prefs.getString(setNameKey(types[i]), "");
+                    boolean ours = ringtoneSameSound(ctx, set, now, want);
+                    // The row id recorded at set time is the last word: a phone
+                    // that rewrites the URI between setting and reading still
+                    // points at the same row.
+                    if (!ours && setId >= 0 && ringtoneId(now) == setId) ours = true;
+                    if (ours) {
+                        state = "ours";
+                        src   = prefs.getString(setSourceKey(types[i]), "");
                     } else {
+                        // Something else holds it now. Say so, and stop
+                        // claiming it — but only here, where we positively
+                        // identified a different sound.
+                        state = "replaced";
                         forgetRingtoneSet(ctx, types[i]);
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                // Could not read the setting at all. "I don't know" is not
+                // "no", so the page keeps whatever it already believed
+                // instead of wiping the mark on a failed read.
+                state = "unreadable";
+            }
             res.put(names[i], src);
+            res.put(names[i] + "State", state);
+            // What the two sides actually hold, so a phone that still gets
+            // this wrong can be asked rather than guessed at.
+            res.put(names[i] + "Set", setStr);
+            res.put(names[i] + "Now", nowStr);
         }
         call.resolve(res);
     }
@@ -2388,10 +2522,11 @@ public class MediaStorePlugin extends Plugin {
             // cost, and it is much the cheaper of the two.
             rememberRingtone(ctx, type);
             RingtoneManager.setActualDefaultRingtoneUri(ctx, type, uri);
-            noteRingtoneSet(ctx, type, uri, uriStr);
+            boolean took = noteRingtoneSet(ctx, type, uri, uriStr);
 
             JSObject res = new JSObject();
             res.put("success", true);
+            res.put("verified", took);
             call.resolve(res);
         } catch (Exception e) {
             call.reject("setAsRingtone: " + e.getMessage());
