@@ -178,8 +178,10 @@ describe('reaching it', () => {
 
   it('offers all three kinds', () => {
     const sheet = jsFn(APP, 'openRingtoneResetSheet');
-    for (const k of ['ringtone', 'notification', 'alarm']) {
-      expect(sheet).toMatch(new RegExp(`openRingtoneKindSheet\\('${k}'\\)`));
+    expect(sheet).toMatch(/\['ringtone', 'notification', 'alarm'\]\.map/);
+    expect(sheet).toMatch(/openRingtoneKindSheet\(kind\)/);
+    for (const label of ['Ringtone', 'Notification sound', 'Alarm sound']) {
+      expect(sheet).toContain(`'${label}'`);
     }
   });
 
@@ -242,12 +244,18 @@ describe('seeing which song is in use', () => {
     // would go stale and then claim a song that is no longer playing.
     const java = javaMethod('getRingtoneStatus');
     expect(java).toMatch(/getActualDefaultRingtoneUri/);
-    expect(java).toMatch(/weSet\.equals\(nowStr\)/);
+    // Compared by what identifies the row rather than by the exact string:
+    // one phone's spelling of a content URI is not another's, and demanding
+    // a character-for-character match is what kept the mark from ever
+    // appearing. See ringtone-inuse.test.js.
+    expect(java).toMatch(/ringtoneSameSound\(ctx, set, now, want\)/);
   });
 
   it('forgets the note the moment it stops being true', () => {
     const java = javaMethod('getRingtoneStatus');
-    expect(java).toMatch(/else \{\s*forgetRingtoneSet/);
+    // Only where a different sound was positively identified — not on a read
+    // that simply failed, which is not an answer.
+    expect(java).toMatch(/state = "replaced";[\s\S]{0,200}forgetRingtoneSet/);
   });
 
   it('answers for all three sounds in one call', () => {
@@ -298,6 +306,7 @@ describe('seeing which song is in use', () => {
   it('marks exactly the song that is set', () => {
     const fn = new Function(`
       var _ringtoneStatus = { ringtone: 'content://x/7', notification: '', alarm: '' };
+      ${jsFn(APP, '_rtUriKey')}
       ${jsFn(APP, 'songIsRingtone')}
       return songIsRingtone;
     `)();
@@ -322,9 +331,10 @@ describe('the mark is there the first time, not the second', () => {
   });
 
   it('clears it again at every place a ringtone is taken away', () => {
-    expect(jsFn(APP, 'resetRingtoneKind')).toMatch(/_ringtoneStatus\[kind\] = ''/);
-    expect(jsFn(APP, 'silenceRingtoneKind')).toMatch(/_ringtoneStatus\[kind\] = ''/);
-    expect(jsFn(APP, 'pickRingtoneKind')).toMatch(/_ringtoneStatus\[kind\] = ''/);
+    // Through the helper, so the clear reaches storage as well as memory.
+    expect(jsFn(APP, 'resetRingtoneKind')).toMatch(/clearRingtoneLocally\(kind\)/);
+    expect(jsFn(APP, 'silenceRingtoneKind')).toMatch(/clearRingtoneLocally\(kind\)/);
+    expect(jsFn(APP, 'pickRingtoneKind')).toMatch(/clearRingtoneLocally\(kind\)/);
   });
 
   it('is read once at startup, so the first menu of a session knows', () => {
@@ -356,6 +366,7 @@ describe('the mark is there the first time, not the second', () => {
     const fn = new Function(`
       var RINGTONE_KINDS = { ringtone: 'ringtone', notification: 'notification sound', alarm: 'alarm sound' };
       var _ringtoneStatus = { ringtone: '', notification: '', alarm: '' };
+      function _saveRingtoneStatus() {}
       ${jsFn(APP, 'noteRingtoneLocally')}
       return function (song, kind) { noteRingtoneLocally(song, kind); return _ringtoneStatus; };
     `)();
@@ -365,48 +376,10 @@ describe('the mark is there the first time, not the second', () => {
   });
 });
 
-describe('the way out is where the way in was', () => {
-  // Being told the undo is three taps away in another menu is the same as
-  // not having one. The trim sheet is where a ringtone gets set, so it is
-  // where it gets unset.
-  const trimmer = () => jsFn(APP, 'openRingtoneTrimmer');
+// The way out of a ringtone used to be a "Remove as …" button that appeared
+// only when the song was already in use — which is indistinguishable from a
+// button that never works whenever the in-use answer is wrongly no, and that
+// is exactly how it behaved on a real phone. It is now a pill that is always
+// on screen in one of two states and switches between them. Its tests live in
+// ringtone-inuse.test.js, along with the comparison bug that caused all this.
 
-  it('offers Remove only when this song is the one in use', () => {
-    expect(trimmer()).toMatch(/songIsRingtone\(song, kind\)[\s\S]{0,200}rtRemove/);
-    // a plain ternary with an empty alternative: no button otherwise
-    expect(trimmer()).toMatch(/\? '<button[^']*rtRemove[\s\S]{0,160}: ''/);
-  });
-
-  it('words it for the kind, not always "ringtone"', () => {
-    expect(trimmer()).toMatch(/Remove as ' \+ escHtml\(what\)/);
-  });
-
-  it('escapes that word, like every other one on the card', () => {
-    const m = trimmer().match(/Remove as ' \+ ([a-zA-Z(]+)/);
-    expect(m[1]).toMatch(/escHtml/);
-  });
-
-  it('puts back what was there rather than silencing', () => {
-    // "Remove" means stop using this song, not kill the ringtone. Where
-    // there is nothing to put back, resetRingtoneKind opens Android's picker.
-    expect(trimmer()).toMatch(/rtRemove[\s\S]{0,600}resetRingtoneKind\(kind\)/);
-  });
-
-  it('closes the trimmer before acting, so the sheet is not left behind it', () => {
-    const i = trimmer().indexOf("removeBtn.onclick");
-    const body = trimmer().slice(i, i + 600);
-    expect(body.indexOf('close()')).toBeLessThan(body.indexOf('resetRingtoneKind'));
-  });
-
-  it('does not bind the handler when the button is absent', () => {
-    expect(trimmer()).toMatch(/if \(removeBtn\) removeBtn\.onclick/);
-  });
-
-  it('is styled apart from the main pair, so it cannot be hit while reaching for Save', () => {
-    const css = readFileSync(join(root, 'www', 'style.css'), 'utf8');
-    expect(css).toMatch(/\.rt-remove \{[^}]*width: 100%/);
-    expect(css).toMatch(/\.rt-remove \{[^}]*margin-top/);
-    // quiet, not alarming: it is an undo, not a delete
-    expect(css).toMatch(/\.rt-remove \{[^}]*background: transparent/);
-  });
-});
