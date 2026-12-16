@@ -2,34 +2,29 @@
 
 # My Music — Smart Music Player
 
-<img src="docs/qr-download.png" width="220" alt="QR code to download My Music for Android">
+**A music player for Android that fixes your library while you listen.**
 
-**Scan with your phone camera to get the latest version.**
+Rips from YouTube, Spotify and SoundCloud arrive with half their metadata missing, no cover and a filename for a title — and a few thousand of those is a library you cannot browse. My Music plays the audio already on your phone and fills in the artist, album, year, genre, release type and **the real album cover** as you go, from MusicBrainz and the Cover Art Archive. No account, no upload, no subscription.
 
-**Already on your phone?** [Download My Music for Android](https://github.com/Dathaze20/Music-Player-Tagger/releases/latest)
-
-⭐ **If My Music is useful to you, please star this repo.** It helps other people find it. Want to support development? [Buy me a coffee](https://buymeacoffee.com/dathaze20j).
-
-**A music player first.** It plays the audio already on your phone — browse by artist, album, genre or playlist, queue and shuffle, background playback with lock-screen controls, an equalizer, synced lyrics that follow the song, favorites, search, and artwork throughout. Nothing is uploaded and nothing needs an account.
-
-The tagging is what it does *for* you while you listen. Rips from YouTube, Spotify and SoundCloud arrive with half their metadata missing or wrong, and a library of them is unbrowsable — so the app fills in artist, album, year, genre and release type (Album / Mixtape / EP / Single) from MusicBrainz (free, no key) and, optionally, Google Gemini. It is a player that keeps your library tidy, not a tag editor with a play button.
-
-Built as **pure HTML/CSS/JavaScript with zero build tools** for the web layer, wrapped with **Capacitor 8 and a hand-written native Java plugin** for Android.
-
-Tested against a real 15,000-song library on a physical device.
-
-**How it was built:** the problem, the hardest engineering, the decisions behind it and what is still unfinished are written up in the [case study](CASE_STUDY.md).
-
-**Contents:** [Screenshots](#screenshots) · [Download](#install) · [Features](#features) · [Android integration](#android-integration) · [Architecture notes](#architecture-notes) · [Gemini key](#getting-a-free-gemini-api-key) · [Building](#building-the-android-apk) · [Tests](#tests-and-linting) · [Known limitations](#known-limitations)
-
----
-
-## Screenshots
+### [⬇ Download the APK](https://github.com/Dathaze20/Music-Player-Tagger/releases/latest) · [How it was built](CASE_STUDY.md) · [Features](#features)
 
 | | |
 |:---:|:---:|
 | <img src="screenshots/01-artists-library.jpg" alt="Artists tab showing 2,417 artists and 15,231 songs, each artist row carrying a four-cover mosaic" width="340"> | <img src="screenshots/02-now-playing.jpg" alt="Now Playing: Seduction by Eminem, synced lyrics scrolling over the album art, Repeat and Shuffle shown as labelled capsules" width="340"> |
 | **A real library** — 2,417 artists, 15,231 songs, 3,475 albums, scrolling smoothly | **Now Playing** — synced lyrics over the cover, labelled transport controls |
+
+### What you probably can't get elsewhere
+
+- **Real album covers, found from inside the app.** One tap looks the record up and pulls the official artwork from the Cover Art Archive at 1200px — no browser, no saving files by hand, no cropping. Non-square art is squared for you, and it tells you how big what it found is before you keep it.
+- **One tap fixes a whole album.** Artist, album artist, year, genre and release type, from MusicBrainz (free, no key) and optionally Google Gemini. It says what it found and leaves a field blank rather than guessing.
+- **Built for a big messy library, not a demo.** Developed against a real **15,000-song** collection on a physical phone: virtual-scrolled lists, artwork decoded natively, ~70 rows in the DOM no matter how many songs you own.
+- **Cut any song into a ringtone** on a waveform, right in the app — no second app, no file manager.
+- **It keeps itself up to date.** Checks GitHub and installs the new version in-app. No store, no account.
+- **Nothing leaves your phone** except the metadata lookups you ask for.
+
+⭐ **If My Music is useful to you, please star the repo** — it is how other people find it. Want to support development? [Buy me a coffee](https://buymeacoffee.com/dathaze20j).
+
+---
 
 ### AI-assisted metadata repair — before and after
 
@@ -40,10 +35,15 @@ A single-track rip of *Street Cinema* with no album artist, no year and no genre
 | <img src="screenshots/03-ai-fill-before.jpg" alt="Edit Album dialog before AI Fill: Album Artist, Year and Genre fields are all empty, showing only their grey placeholder text" width="340"> | <img src="screenshots/04-ai-fill-after.jpg" alt="The same dialog after AI Fill: Album Artist reads Sporty Thievz, Year reads 1998, Genre reads Hip-Hop, and the AI Fill button now reads Done" width="340"> |
 | Album artist blank, year **Not set**, genre blank — the grey text is placeholder, not a value | Album artist **Sporty Thievz**, year **1998**, genre **Hip-Hop** — then Save All writes it to every track |
 
-### [⬇ Download the latest APK](https://github.com/Dathaze20/Music-Player-Tagger/releases/latest)
+---
 
-Android 7.0 or newer. Install notes are [further down](#install); after the first install the app updates itself.
+**A player first.** Browse by artist, album, genre or playlist; queue and shuffle; background playback with lock-screen controls; a home-screen widget; a 5-band equalizer; volume boost; a sleep timer; synced lyrics that follow the song; favorites; search; and artwork throughout.
 
+Built as **pure HTML/CSS/JavaScript with zero build tools** for the web layer, wrapped with **Capacitor 8 and a hand-written native Java plugin** (~2,900 lines) for Android. 528 unit tests, lint and a signed build run on every push.
+
+**How it was built:** the problem, the hardest engineering, the decisions behind it and what is still unfinished are written up in the [case study](CASE_STUDY.md).
+
+**Contents:** [Download](#install) · [Features](#features) · [Android integration](#android-integration) · [Architecture notes](#architecture-notes) · [Gemini key](#getting-a-free-gemini-api-key) · [Building](#building-the-android-apk) · [Tests](#tests-and-linting) · [Known limitations](#known-limitations)
 
 ---
 
@@ -55,6 +55,9 @@ Android 7.0 or newer. Install notes are [further down](#install); after the firs
 - The next track is preloaded for a seamless handoff, with an optional crossfade up to 8 seconds
 - Queue panel — see what's next, add to queue, clear
 - 5-band equalizer with presets, in plain words: the bands are named for what they do (Deep bass, Bass, Vocals, Clarity, Sparkle) and each setting reads Normal / A little more / More / Much more / Max rather than a decibel figure, on nine notches you can see and feel. Presets sit on the same notches, so one can be nudged into another
+- **Volume boost** for quiet rips — Off / Low / Medium / High (up to +12 dB), picked from a list rather than cycled through. A limiter and a soft ceiling ride the lift down so a loud transient cannot clip: measured at +12 dB the worst peak is 0.98 of full scale, and with the boost off the chain is a true bypass — bit-identical to no processing at all, verified rather than assumed
+- **Sleep timer** — 15, 30, 45 or 60 minutes, or the end of the current track. It fades out rather than cutting off, and the menu row shows how long is left so you can check without opening anything
+- **Home-screen widget** — cover, title, artist and previous / play-pause / next, updated from the playback service, so the phone can be controlled without unlocking into the app
 - Background playback via a foreground service; keeps going with the screen off
 - Survives Android killing the web view to reclaim memory, which another app opening a camera or a video does readily. The address a song plays from does not outlive that, so it is rebuilt from the song's own file reference on demand rather than waiting for a scan — otherwise the song sits in the mini player and the play button does nothing.
 - Picks itself back up after a phone call or another app borrowing the speaker, without needing the app reopened. Handing over to another music app stays handed over, and disconnecting headphones or Bluetooth pauses rather than switching to the phone's loudspeaker
@@ -77,10 +80,16 @@ Android 7.0 or newer. Install notes are [further down](#install); after the firs
 - Tap the album or artist name to jump straight to that page
 - Synced lyrics (LRC) with live line highlighting, in portrait and landscape
 - Repeat and shuffle are labelled capsules rather than bare glyphs — they say what they are, fill in solid when active, and are a fixed width so the transport does not shift as the label changes. Speed, add-to-playlist, the queue, the equalizer and the tag editor sit behind the ⋮ menu in the header
-- Use the song as your ringtone, notification sound or alarm, from that same menu. The first time on a phone Android has to be told to allow it; the app completes the job on the way back from that screen rather than making you press the same button a second time, which reads as the first press having failed
+- **Cut a ringtone out of the song, on a waveform.** The ⋮ menu offers ringtone, notification sound and alarm; each opens a trimmer with the waveform drawn, two handles, and Preview, so you can take the 30 seconds you actually want rather than the first 30 the file happens to start with. Up to 40 seconds, or **Whole song** in one tap. The clip is written as its own file, deliberately — flagging your song as a ringtone would hide it from the library scan and it would vanish from the app
+- **It tells you which song is in use, and takes it back off.** A pill on the trim screen reads **✓ In use — tap to remove** or **○ Not in use — tap to set**, and the menu rows carry the same check, so you never have to guess which song is your ringtone. Setting one does not close the screen; the pill lights up where you are already looking
+- **Ringtone & Alerts** in the side drawer handles all three: put back what you had before My Music changed it, pick any sound on the phone, or set it to **Silent**. The app records what was there the first time it changes each one, because Android has no way to ask what a phone originally shipped with
+- The first time on a phone Android has to be told to allow this; the app completes the job on the way back from that screen rather than making you press the same button a second time, which reads as the first press having failed. It also reads the setting back afterwards and says so if Android declined, rather than reporting a ringtone that is not set
 - Swipe the artwork left or right to change track. Swiping up and down still scrolls the lyrics, and a tap still shows and hides them
 
 ### Tagging
+
+#### Filling in what's missing
+
 - **MusicBrainz lookup** — free, no key; year, genre, release type, and artist credit. Results take priority over AI guesses. The release group is looked up in full, so the year is the record's original release date rather than the date of whichever pressing a search happened to return, and the genre is the album's own. Five releases are requested and the earliest date any of them carries is used when the release group cannot be reached — they all arrive in the same response, so the extra candidates cost nothing and rescue the common case where the best match has no date but an older pressing beside it does. Falls back to the artist's genre when a release is too obscure to be in the database
 - **Requests are queued a second apart**, which is the rate MusicBrainz asks for, and a refusal is waited out and asked again. One fill needs two or three requests, and firing them together meant the one carrying the year was routinely turned away — which is why the year used to take several taps while the album name came back immediately. Answers are kept for the session, so a second song off the same record fills instantly
 - **Both lookups run at once**, and both are given the tidied album name, so a file called `Album_-_II` is searched for as `II`
@@ -92,7 +101,20 @@ Android 7.0 or newer. Install notes are [further down](#install); after the firs
 - **Select several songs** — inside an album, an artist, a genre or a playlist, hold one to start, then tap each, or **All** to take the whole list you are in (every song on the Songs tab, not only the rows on screen); tapping All again clears it. The bar then offers **Edit Tags** and **Delete** for what you picked — deleting from the bar asks first, since it sits next to Edit Tags and a mis-tap would take the whole album. The Artists and Songs tabs deliberately have no such mode: holding a row there triggered it by accident far more than it was ever wanted
 - **Album batch editor** — retag every song in an album at once, including the one currently playing and any track carrying a guest credit. The album-artist field starts blank when songs are untagged, so saving never overwrites correct tags with "Unknown Artist", and a guest's name is never overwritten with the lead artist's
 - **Per-song editor** — full metadata, album art picker, AI fill, and a lyrics field (plain or LRC)
-- **Cover art, three ways** — the pencil on the artwork offers **Find cover art**, which looks the record up on MusicBrainz and fetches the official cover from the Cover Art Archive at 1200px, squared from the middle before it is stored and never enlarged past what the archive actually holds — the archive only generates 250, 500 and 1200, and asking it for any other size gets you the raw upload, which is often smaller and the wrong shape; it says how big what it found is, and offers the web search instead when that is too small to be worth keeping. A cover that is not square is squared without asking: within 15% of square it is stretched closed, which is invisible and keeps every corner — the sides are where a parental advisory mark sits — and beyond that, where the frame holds something other than the cover, it is cropped from the middle. The same rule applies to art embedded by other taggers on its way to the screen. A picked file goes through the same size and quality, so found art and chosen art cannot look out of place beside each other; **Search the web for it**, which opens a picture search for that album in Chrome by name, because the results are opened and saved from there afterwards and an in-app browser is a dead end; and **Choose from phone**, the picker it has always been. Coverage is good for released records and poor for mixtapes that were never catalogued, so a miss offers the search rather than giving up. Artwork already on a song is never replaced without asking, and none of this is wired into AI Fill, which still leaves covers alone
+
+#### Cover art, found from inside the app
+
+The pencil on the artwork offers three routes, and the first is the one most players make you leave the app for.
+
+- **Find cover art** — looks the record up on MusicBrainz and fetches the official cover from the **Cover Art Archive at 1200px**. It tells you how big what it found is, and offers the web search instead when that is too small to be worth keeping. The archive only generates 250, 500 and 1200, and asking it for any other size gets you the raw upload — often smaller and the wrong shape — so it never asks for anything else and never enlarges past what the archive actually holds
+- **A cover that is not square is squared for you**, without asking. Within 15% of square it is stretched closed, which is invisible and keeps every corner — the sides are where a parental advisory mark sits. Beyond that, where the frame holds something other than the cover, it is cropped from the middle. The same rule applies to art embedded by other taggers on its way to the screen, and a file you pick yourself goes through the same size and quality, so found art and chosen art cannot look out of place beside each other
+- **Search the web for it** — opens a picture search for that album in Chrome by name, because the results are opened and saved from there afterwards and an in-app browser is a dead end
+- **Choose from phone** — the picker it has always been
+
+Coverage is good for released records and poor for mixtapes that were never catalogued, so a miss offers the search rather than giving up. Artwork already on a song is never replaced without asking, and none of this is wired into AI Fill, which still leaves covers alone.
+
+#### Everything else
+
 - **Get lyrics / Resynchronize** — one button on the Release Type line, labelled for whichever job it is about to do: **Get lyrics** when the lyrics box is empty, **Resynchronize** when it already holds something, changing as you type. Lyrics only move with the music when each line carries a `[mm:ss.xx]` stamp. Lyrics taken from a file's own tags, or fetched when only a plain copy existed, sit still while the song plays, and the automatic lookup gives up on a song the moment it holds any lyrics at all — so one untimed copy used to be permanent. The button on the Release Type line asks again on purpose, using the title and artist as they stand in the form, so correcting a misspelled title and then pressing it finds the right song. It fills an empty lyrics box with whatever exists, but will not replace lyrics you already have with another untimed copy, and it says plainly when there is no connection rather than sending you off to check tags that were never the problem
 - **Filename parsing** for untagged files — strips track numbers, `(prod. by …)`, and `(Official Audio)`-style noise, splits `Artist_-_Title` into its parts, converts underscores back to spaces, and pulls featured artists out into their own field
 - **Album name cleaning** — strips an uploader's `Album -` or `Mixtape -` label and tags like `[320kbps]`, so `Album_-_The_Blixky_Tape` becomes `The Blixky Tape`. Real names such as `The Album`, `LP1` and `Aquemini (Deluxe Edition)` are left alone
@@ -122,7 +144,7 @@ Android 7.0 or newer. Install notes are [further down](#install); after the firs
 
 ## Android Integration
 
-Everything below is implemented in the hand-written plugin (`MediaStorePlugin.java`, ~2,100 lines) and its playback service — not through an off-the-shelf wrapper.
+Everything below is implemented in the hand-written plugin (`MediaStorePlugin.java`, ~2,900 lines) and its playback service — not through an off-the-shelf wrapper.
 
 - **MediaStore scanning** — reads every audio file on the device without copying anything, pulling name, path, duration, disc, album artist, genre, size, and date added in a single cursor pass. Requests the correct runtime permission per API level (`READ_MEDIA_AUDIO` on API 33+, `READ_EXTERNAL_STORAGE` below). Includes files Android does not flag as music, which is where most downloaded tracks land
 - **Media notification** — lock-screen and shade controls via `MediaSession` and a foreground service
@@ -140,6 +162,9 @@ Everything below is implemented in the hand-written plugin (`MediaStorePlugin.ja
 - **Open a link in a named browser** — `openExternal` takes an optional package so the cover search lands in Chrome, where the results are actually opened and saved; it falls back to the normal handler when Chrome is absent, and the manifest declares both so Android 11+ can resolve either
 - **Clipboard read** — an Android WebView does not implement `navigator.clipboard.readText()`, so the API-key screen asks Android directly and can tell you what you actually copied
 - **Ringtone, notification and alarm** — `RingtoneManager.setActualDefaultRingtoneUri` against the song's MediaStore URI, behind the `WRITE_SETTINGS` special permission (explained in-app before the system screen is opened). The file's own `IS_RINGTONE`/`IS_NOTIFICATION`/`IS_ALARM` flags are deliberately left alone: the library scan filters those out to keep system sounds off the shelves, so flagging a song would delete it from the library on the next scan
+- **Writing the trimmed clip** — a cut made on the waveform is written as its own WAV into `Ringtones/My Music` through MediaStore, flagged as a ringtone there, and set as the default. The original song file is never modified, and the clip is a separate row so the library scan keeps ignoring it
+- **Knowing what is actually set** — Android does not hand back the URI you gave it. The setter stores it through `maybeAddUserId`, and a clip written to `VOLUME_EXTERNAL_PRIMARY` comes back under a different volume name than the one the library scan uses, so the same sound has three spellings and comparing the strings never matches. The plugin reads the setting straight back after writing it and records *Android's own answer*, matching on the media id first, then on a normalised URI, then on the display name. `setActualDefaultRingtoneUri` also declines a URI silently — it logs and returns, it does not throw — so reading the value back is the only way to know whether it took, and the app says so instead of claiming a ringtone that is not set
+- **Home-screen widget** — `MusicWidget` draws the current cover, title and artist with previous / play-pause / next, updated from the playback service through `RemoteViews`
 - **Battery optimisation prompt** — offers the exemption once, since Android otherwise kills background playback
 - **Notification permission** requested on Android 13+, plus haptics and an external-link handler
 
@@ -177,7 +202,9 @@ An artist's album card carries the album's own key rather than that artist's nam
 
 **What happens when the app opens**
 
-Only part of a large library fits in `localStorage`, so that part goes on screen immediately and IndexedDB corrects it a moment later. Two releases tried holding the first paint back until the whole library had loaded, so the counts would be right first time; on fifteen thousand songs that is about a second of empty screen, which is a worse trade than the correction it avoids. Opening fast wins.
+Only part of a large library fits in `localStorage`, so that part goes on screen immediately and IndexedDB corrects it a moment later. The visible cost is that the song and artist counts climb for a fraction of a second on a big library, and **four releases have now tried to remove that**. Two held the first paint back until everything had loaded — on fifteen thousand songs that is about a second of blank screen, a worse trade than the correction it avoids. A third filled that second with an opening on the app icon; it measured perfectly in a desktop browser and was worse on a real phone, because the app showed through before the cover did and it read as an extra transition. A fourth touched only the launch theme's background colours, which should have been strictly smoother and instead made the launch blink noticeably more.
+
+All four were reverted. Whatever is wrong is in how this particular WebView paints a launch, and a desktop browser does not reproduce it, so there is a comment in `www/app.js` saying not to try a fifth time without a way to watch what the device actually does. Opening fast wins.
 
 What did need fixing was the redrawing. Every stage of startup — the restored view, the library arriving, the stored artwork, the native bridge check — asked for the whole list to be torn down and rebuilt, and the bridge check was registered on `deviceready` plus three timers and ran its full body every time, re-converting every playback address and re-querying MediaStore on each pass. Six visible rebuilds, measured with a `MutationObserver` on the list container against a 4,000-song library. The bridge check now runs once per launch, and a redraw that would draw the identical screen is dropped — compared by a signature of everything the view depends on, so a redraw that *would* change something still happens.
 
@@ -242,6 +269,11 @@ MusicBrainz needs no key at all.
 ## Install
 
 Download the latest signed APK from the [**Releases**](https://github.com/dathaze20/music-player-tagger/releases) page and open it. Android will warn that your browser is not allowed to install apps — tap Settings, allow it, go back, and install.
+
+Or point your phone's camera at this:
+
+<img src="docs/qr-download.png" width="180" alt="QR code linking to the latest My Music release">
+
 
 After that first install the app updates itself: **Check for Updates** in the side drawer fetches and installs new versions without leaving the app. Updates install straight over the top; nothing is lost.
 
@@ -309,8 +341,9 @@ Then `./gradlew assembleRelease bundleRelease`.
 | QR codes | ZXing, generated natively |
 | Mobile shell | Capacitor 8 (min SDK 24, target SDK 36) |
 | Application ID | `io.github.dathaze20.mymusic` |
-| Native Android | `MediaStorePlugin.java` — scanning, permissions, art decoding, tag writing, delete, file save, clipboard, sharing, WiFi server |
-| Background audio | `MuzioPlaybackService.java` — foreground service with `MediaSession` |
+| Native Android | `MediaStorePlugin.java` — scanning, permissions, art decoding, tag writing, delete, file save, clipboard, sharing, WiFi server, cover fetching, ringtone writing |
+| Background audio | `PlaybackService.java` — foreground service with `MediaSession` |
+| Home screen | `MusicWidget.java` — `RemoteViews` widget with cover and transport controls |
 | CI | GitHub Actions — lint and unit tests on every push; debug/release APK + AAB builds; signed GitHub Releases |
 
 ---
@@ -323,7 +356,7 @@ npm test     # vitest — filename/LRC parsing, time formatting, HTML escaping, 
 npm run lint # eslint over the shipped app in www/
 ```
 
-Both run in CI on every push.
+**528 tests across 17 files**, and both run in CI on every push alongside a signed build.
 
 Six of the tests pin a security fix: a song's own tags could once run code inside the app. A failed cover fell back to a coloured placeholder built by writing the song's title into JavaScript inside the markup — apostrophes were escaped, backslashes were not, so the right pair of characters in a title stopped being text and started being instructions, with access to the app's data including the saved API key. Files downloaded from anywhere can be tagged with anything. There is no JavaScript in that markup any more, so the class of problem is gone rather than patched; restoring the old version fails four of the six tests.
 
