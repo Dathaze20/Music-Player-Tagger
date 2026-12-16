@@ -6,7 +6,9 @@
 
 Rips from YouTube, Spotify and SoundCloud arrive with half their metadata missing, no cover and a filename for a title — and a few thousand of those is a library you cannot browse. My Music plays the audio already on your phone and fills in the artist, album, year, genre, release type and **the real album cover** as you go, from MusicBrainz and the Cover Art Archive. No account, no upload, no subscription.
 
-### [⬇ Download the APK](https://github.com/Dathaze20/Music-Player-Tagger/releases/latest) · [How it was built](CASE_STUDY.md) · [Features](#features)
+### [⬇ Download the APK](https://github.com/Dathaze20/Music-Player-Tagger/releases/latest)
+
+<sub>or [scan a QR code](#install) · [How it was built](CASE_STUDY.md) · [Features](#features)</sub>
 
 | | |
 |:---:|:---:|
