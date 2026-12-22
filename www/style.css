@@ -602,8 +602,7 @@ body {
   box-sizing: border-box !important;
   transform: translateY(-2px);
   box-shadow:
-    0 0 0 7px rgba(0,168,158,0.14),
-    0 0 0 14px rgba(0,168,158,0.06),
+    0 0 14px rgba(0,168,158,0.40),
     0 10px 38px rgba(0,0,0,0.68),
     0 3px 18px rgba(0,168,158,0.45) !important;
   transition:
@@ -613,7 +612,7 @@ body {
 .np-play-btn:active {
   transform: translateY(2px) scale(0.88) !important;
   box-shadow:
-    0 0 0 4px rgba(0,168,158,0.10),
+    0 0 10px rgba(0,168,158,0.34),
     0 3px 10px rgba(0,0,0,0.45) !important;
 }
 .np-play-btn.is-playing { animation: none; }
@@ -630,7 +629,9 @@ body {
   margin: 0 !important;
   border-radius: 50% !important;
   background: rgba(10,18,28,0.90) !important;
-  border: 1.5px solid rgba(255,255,255,0.16) !important;
+  /* A clearer edge of its own, so each skip button still reads as a separate
+     round button where the play button's glow reaches it. */
+  border: 1.5px solid rgba(255,255,255,0.28) !important;
   color: #ffffff !important;
   font-size: 21px !important;
   line-height: 1 !important;
@@ -2377,22 +2378,27 @@ body.np-open .alpha-strip { display: none !important; }
 .np-play-btn {
   width: 82px !important; min-width: 82px !important; max-width: 82px !important;
   height: 82px !important; min-height: 82px !important; max-height: 82px !important;
+  /* The halo used to be two hard rings — `0 0 0 8px` and `0 0 0 16px` — which
+     are discs of solid colour, not glows. The gap between this button and the
+     skip buttons is 9px at best and 4px on a narrow phone, so a 16px disc was
+     painted *on top of* its neighbours by 7px at 412px wide and 12px at 320px.
+     That is why the three read as one blended shape rather than three buttons.
+     Measured, not guessed. Same colour and the same lift, but as a blur that
+     falls off instead of an edge that lands on the button next to it. */
   box-shadow:
-    0 0 0 8px rgba(0,200,190,0.26),
-    0 0 0 16px rgba(0,168,158,0.10),
+    0 0 14px rgba(0,200,190,0.50),
     0 10px 38px rgba(0,0,0,0.68),
-    0 4px 24px rgba(0,200,190,0.60) !important;
+    0 4px 24px rgba(0,200,190,0.55) !important;
 }
 .np-play-btn:active {
   transform: translateY(2px) scale(0.88) !important;
-  box-shadow: 0 0 0 4px rgba(0,168,158,0.12), 0 3px 10px rgba(0,0,0,0.45) !important;
+  box-shadow: 0 0 10px rgba(0,168,158,0.40), 0 3px 10px rgba(0,0,0,0.45) !important;
 }
 .np-play-btn.is-playing {
   box-shadow:
-    0 0 0 8px rgba(0,220,210,0.35),
-    0 0 0 16px rgba(0,168,158,0.14),
+    0 0 16px rgba(0,220,210,0.62),
     0 10px 38px rgba(0,0,0,0.65),
-    0 4px 28px rgba(0,220,210,0.70) !important;
+    0 4px 28px rgba(0,220,210,0.65) !important;
 }
 /* Skip buttons — final enforced sizing */
 .np-skip,
@@ -3298,18 +3304,18 @@ body.cf-ls .app { overflow: visible !important; }
     width: 64px !important; min-width: 64px !important; max-width: 64px !important;
     height: 64px !important; min-height: 64px !important; max-height: 64px !important;
     font-size: 24px !important;
+    /* Soft glow, not hard rings — see the note on .np-play-btn. Landscape is
+       tighter still (gap 10px against a 12px ring), so it had the same bleed. */
     box-shadow:
-      0 0 0 6px rgba(0,200,190,0.26),
-      0 0 0 12px rgba(0,168,158,0.10),
+      0 0 12px rgba(0,200,190,0.50),
       0 6px 20px rgba(0,0,0,0.68),
-      0 3px 14px rgba(0,200,190,0.60) !important;
+      0 3px 14px rgba(0,200,190,0.55) !important;
   }
   .now-playing .np-play-btn.is-playing {
     box-shadow:
-      0 0 0 6px rgba(0,220,210,0.35),
-      0 0 0 12px rgba(0,168,158,0.14),
+      0 0 14px rgba(0,220,210,0.62),
       0 6px 20px rgba(0,0,0,0.65),
-      0 3px 16px rgba(0,220,210,0.70) !important;
+      0 3px 16px rgba(0,220,210,0.65) !important;
   }
   .now-playing .np-times { margin-top: 2px; font-size: 10px; }
 }

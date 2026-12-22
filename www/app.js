@@ -807,8 +807,21 @@ function applyLyricsToNPPanel(song) {
 
 // ─── Gapless Preload ───
 
+// Whatever `queue[idx + 1]` is — shuffle included.
+//
+// This used to bail out whenever shuffle was on, which dated from a shuffle
+// that picked a random song at the moment you pressed Next: back then there
+// genuinely was no "next song" to load ahead of time. Shuffle has not worked
+// that way for a long time. playSong shuffles the rest of the queue in place,
+// and handleNext then takes queue[idx + 1] exactly as it does unshuffled — so
+// the next song is just as knowable either way.
+//
+// Leaving the old guard in meant that with shuffle on NOTHING was ever
+// preloaded and the gapless handoff in handleNext could never fire, so every
+// single track change re-opened a file from cold. That is the "next is slower
+// than it used to be".
 function peekNextSong() {
-  if (!currentSong || queue.length === 0 || isShuffled || repeatMode === 'one') return null;
+  if (!currentSong || queue.length === 0 || repeatMode === 'one') return null;
   var idx = queue.findIndex(function(s) { return s.id === currentSong.id; });
   if (idx < 0 || idx >= queue.length - 1) return null;
   return queue[idx + 1];
@@ -1928,6 +1941,8 @@ var songMap = (function() { var m = Object.create(null); songs.forEach(function(
 
 // Counts cache — invalidated in saveLibrary()
 var _countsCache = null;
+// Last totals written to localStorage, so a re-render does not rewrite them.
+var _totalsWritten = '';
 // Derived-data caches — invalidated whenever songs changes
 var _artistsCache = null;
 var _albumsCache = null;
@@ -2613,6 +2628,44 @@ function getSongCounts() {
     if (s.fav) favs++;
   });
   _countsCache = { songs: songs.length, artists: Object.keys(artists).length, albums: Object.keys(albums).length, genres: Object.keys(genres).length, favs: favs };
+
+  // While only the preview is loaded, these are the counts of the first 2,000
+  // songs, not of the library — and they are what the tabs paint for the few
+  // hundred milliseconds before IndexedDB answers. That is the "it says a low
+  // amount and then it climbs to what I have". The totals from the last run
+  // are already known, so show those and let the real ones replace them with
+  // the same numbers. Favourites keeps the live count: it is the one figure
+  // that changes while you use the app, and a stale heart count would be worse
+  // than a brief one. Falls back to the live counts if nothing was stored.
+  if (_libraryPreview) {
+    try {
+      var t = JSON.parse(localStorage.getItem('muzio_library_totals') || 'null');
+      if (t && t.songs >= _countsCache.songs) {
+        _countsCache = { songs: t.songs, artists: t.artists, albums: t.albums,
+                         genres: t.genres, favs: favs };
+      }
+    } catch (e) {}
+  } else {
+    // The full library is loaded, so these four numbers are the real totals —
+    // write them down for the next cold start. This is the only place they are
+    // written, and it is free: the pass above has just counted them anyway.
+    //
+    // It deliberately does NOT live in saveLibrary. saveLibrary clears the
+    // counts cache and runs synchronously when the app goes to the background,
+    // so asking it for the totals cost a fresh pass over every song — measured
+    // at ~9ms on a desktop, so roughly 45ms on the phone, right at the moment
+    // you are switching away. Here the work was already done.
+    var line = _countsCache.songs + ',' + _countsCache.artists + ','
+             + _countsCache.albums + ',' + _countsCache.genres;
+    if (line !== _totalsWritten) {
+      _totalsWritten = line;
+      try {
+        localStorage.setItem('muzio_library_totals', JSON.stringify({
+          songs: _countsCache.songs, artists: _countsCache.artists,
+          albums: _countsCache.albums, genres: _countsCache.genres }));
+      } catch (e) {}
+    }
+  }
   return _countsCache;
 }
 
@@ -7112,12 +7165,29 @@ function handleNext() {
   var nextIdx = idx >= queue.length - 1 ? 0 : idx + 1;
   if (idx >= queue.length - 1 && repeatMode === 'off') { isPlaying = false; render(); return; }
   var song = queue[nextIdx];
-  // Gapless: if next song is already buffered, swap src immediately
-  if (!isShuffled && preloadedSong && preloadedSong.id === song.id && preloadedUrl) {
+  // Gapless: if next song is already buffered, swap src immediately.
+  // The `!isShuffled` that used to guard this went with the old peekNextSong
+  // guard — see the note there. The queue is already shuffled, so the buffered
+  // song is the right one in both modes.
+  if (preloadedSong && preloadedSong.id === song.id && preloadedUrl) {
     var savedUrl = preloadedUrl;
     preloadedUrl = '';
     preloadedSong = null;
+    // This path skips playSong, which is where the history for Previous is
+    // kept. Without this, every gapless handoff was missing from the trail and
+    // Previous jumped to whatever came before the last *manual* pick.
+    if (currentSong && !_historyJump) {
+      _playHistory.push(currentSong.id);
+      if (_playHistory.length > 200) _playHistory.shift();
+    }
+    _historyJump = false;
     currentSong = song;
+    // Likewise the play count and the last-played stamp, which are what Top
+    // Tracks and Recently Played are built from. A song reached by a handoff
+    // rather than by a tap was never being counted as played at all.
+    song.playCount = (song.playCount || 0) + 1;
+    song.lastPlayed = Date.now();
+    saveLibraryLater();
     currentTime = 0;
     duration = song.dur || 0;
     isPlaying = true;
@@ -7167,8 +7237,14 @@ audio.addEventListener('timeupdate', function() {
   if (isPlaying && _audioCtx && _audioCtx.state === 'suspended') {
     _audioCtx.resume().catch(function(){});
   }
-  // Trigger gapless preload 8 seconds before track ends
-  if (duration > 0 && currentTime > 0 && (duration - currentTime) < 8) maybePreloadNext();
+  // The preload used to arm only in the last 8 seconds, which is all a gapless
+  // auto-advance needs. But pressing Next happens anywhere in a track — at 0:29
+  // of 5:09 there was nothing buffered and the file had to be opened cold,
+  // which is the pause you feel. Arming it once the current track is properly
+  // under way costs one buffered file and makes a manual Next as quick as the
+  // end-of-track handoff. Still 8 seconds out as well, in case the queue
+  // changed in between.
+  if (duration > 0 && (currentTime > 4 || (duration - currentTime) < 8)) maybePreloadNext();
   if (showNowPlaying) {
     if (_npSeekEl && !_npSeeking) { _npSeekEl.value = currentTime; }
     if (_npFillEl && duration > 0 && !_npSeeking) _npFillEl.style.width = (currentTime / duration * 100).toFixed(1) + '%';
@@ -10333,6 +10409,7 @@ document.getElementById('clearLibBtn').onclick = function() {
     currentTab = 'artists';
     localStorage.removeItem('muzio_library');
     localStorage.removeItem('muzio_library_count');
+    localStorage.removeItem('muzio_library_totals');
     localStorage.removeItem('muzio_ui_state');
     clearDirHandle();
     render();
