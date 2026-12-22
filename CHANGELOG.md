@@ -7,6 +7,33 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.35
+
+- **Next is quick again.** The app gets the next song ready in the background
+  so it can start the moment you ask for it — but it was only doing that with
+  shuffle switched off. With shuffle on it had to open the file from scratch
+  every single time, which is the pause you could feel. It now gets the next
+  song ready either way. It also used to only start doing this in the last
+  eight seconds of a track, which is fine when a song ends on its own but no
+  help at all when you press Next in the middle, so it starts earlier now.
+- **Songs reached that way are counted properly.** A song that arrived by the
+  quick handoff rather than by you tapping it was not being added to your play
+  count, was missing from Recently Played, and was skipped by Previous. All
+  three are fixed. This was rare before and would have been common now.
+- **The song and artist counts no longer climb when you open the app.** Only
+  part of a big library fits in the fast storage the app reads first, so the
+  tabs counted that part and then jumped to the real figure a moment later —
+  2,000 songs becoming 15,504 while you watched. Your real totals are now
+  remembered from last time and shown straight away, so the numbers are right
+  on the first frame and nothing moves. This changes only the number in the
+  tab. Nothing about when the app opens has been touched.
+- **The play, previous and next buttons stop blending together.** The glow
+  around the play button was a solid ring wide enough to cover the edges of
+  the two buttons beside it — by 12 pixels on a narrow screen, so the three
+  read as one shape. It is now a soft glow that fades out, and the skip
+  buttons have a clearer edge of their own. Same colours, same positions,
+  same sizes; nothing moved.
+
 ## v1.9.34
 
 - **Opening is back exactly as it was.** The splash theme change left in by
