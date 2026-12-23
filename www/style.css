@@ -628,12 +628,15 @@ body {
   padding: 0 !important;
   margin: 0 !important;
   border-radius: 50% !important;
-  background: rgba(10,18,28,0.90) !important;
-  /* A clearer edge of its own, so each skip button still reads as a separate
-     round button where the play button's glow reaches it. */
-  border: 1.5px solid rgba(255,255,255,0.28) !important;
-  color: #ffffff !important;
-  font-size: 21px !important;
+  background: rgba(10,18,28,0.92) !important;
+  /* A teal rim, the same family as the play button's glow, so the three read
+     as one set of controls while staying three separate buttons. It also does
+     the job the plain white edge was doing: holding its own where the glow
+     reaches it. The glyph is a shade larger and very slightly tinted, which
+     is what gives them some detail at arm's length. */
+  border: 1.5px solid rgba(0,200,190,0.55) !important;
+  color: #eafffd !important;
+  font-size: 23px !important;
   line-height: 1 !important;
   display: -webkit-flex !important;
   display: flex !important;
@@ -647,7 +650,7 @@ body {
   transform: translateY(-2px);
   box-shadow:
     0 6px 24px rgba(0,0,0,0.65),
-    inset 0 1px 0 rgba(255,255,255,0.10) !important;
+    inset 0 1px 0 rgba(255,255,255,0.12) !important;
   transition:
     transform 0.13s cubic-bezier(0.34,1.56,0.64,1),
     box-shadow 0.13s ease,
@@ -656,14 +659,17 @@ body {
 /* Override base padding at higher specificity */
 .np-main-controls button.np-skip {
   padding: 0;
-  font-size: 21px;
-  color: #ffffff;
+  font-size: 23px;
+  color: #eafffd;
   width: 56px;
   height: 56px;
 }
 .np-skip:active {
   transform: translateY(2px) scale(0.88) !important;
   background: rgba(6,12,20,0.98) !important;
+  /* The rim brightens on the press rather than vanishing, so the button
+     still looks like itself while it is held. */
+  border-color: rgba(0,220,210,0.85) !important;
   box-shadow: 0 1px 6px rgba(0,0,0,0.55) !important;
 }
 /* Drawer */
@@ -2405,7 +2411,7 @@ body.np-open .alpha-strip { display: none !important; }
 .np-main-controls button.np-skip {
   width: 56px !important; min-width: 56px !important; max-width: 56px !important;
   height: 56px !important; min-height: 56px !important; max-height: 56px !important;
-  padding: 0 !important; font-size: 21px !important; line-height: 1 !important;
+  padding: 0 !important; font-size: 23px !important; line-height: 1 !important;
   flex-shrink: 0 !important; flex-grow: 0 !important; box-sizing: border-box !important;
 }
 
@@ -3297,7 +3303,7 @@ body.cf-ls .app { overflow: visible !important; }
   .now-playing .np-main-controls button.np-skip {
     width: 54px !important; min-width: 54px !important; max-width: 54px !important;
     height: 54px !important; min-height: 54px !important; max-height: 54px !important;
-    font-size: 22px !important;
+    font-size: 23px !important;
   }
   /* Play button: 64px with proportionally scaled halo */
   .now-playing .np-play-btn {
