@@ -35,7 +35,7 @@ const NAMES = [
   'getBestAlbumArtistKey', 'artistPageNameFor',
   'isUnknownArtistName', 'findArtistsFromAlbums',
   '_wordKey', 'artistFromAlbumName', 'isBrokenFile', 'albumsMissingArtist',
-  'getArtists', '_matchRank', 'searchAlbumMatches',
+  'getArtists', '_matchRank', '_hasSub', 'searchAlbumMatches',
 ];
 
 function loadLibrary(library) {

@@ -2006,6 +2006,31 @@ function _rememberSearch() {
   _searchReturn = { q: _searchQuery, filter: searchFilter };
 }
 
+/**
+ * Leave the search for a tab, taking the search screen with you.
+ *
+ * Tapping an album card in the results did all of this by hand: move to the
+ * tab, light the right tab button, remember the search so Back comes back to
+ * it, and hide the bar. "Go to album" and "Go to artist" in a song's own menu
+ * did none of it — they set the selection and called render(), and render()
+ * deliberately leaves an open search alone so a background redraw cannot close
+ * it. So the album WAS selected and the screen never changed: you tapped Go to
+ * album on a song you had just searched for and nothing happened.
+ *
+ * Safe to call when no search is open, which is the usual case for those menu
+ * items — then it only makes sure the tab and its button agree.
+ */
+function _exitSearchTo(tab) {
+  if (currentTab !== tab) _prevTab = currentTab;
+  currentTab = tab;
+  document.querySelectorAll('.tabs button').forEach(function(b) {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  _rememberSearch();            // no-op when there is no search to remember
+  var bar = document.getElementById('searchBar');
+  if (bar) bar.classList.add('hidden');
+}
+
 // Reopen the remembered search. Returns false if there was none, so callers
 // can fall back to their usual navigation.
 function _restoreSearch() {
@@ -6583,7 +6608,12 @@ function showAlbumMenu(album) {
     }},
     'divider',
     { icon: '&#9998;',   label: 'Tag editor',       action: function() { openEditModal(album.name, album.artist); } },
-    { icon: '&#9835;',   label: 'Go to artist',     action: function() { selectedAlbum = null; selectedArtist = artistPageNameFor(album.name, album.artist); render(); } },
+    { icon: '&#9835;',   label: 'Go to artist',     action: function() {
+        selectedAlbum = null;
+        selectedArtist = artistPageNameFor(album.name, album.artist);
+        _exitSearchTo('artists');
+        render();
+      } },
     { icon: '&#128257;', label: 'Share album',    action: function() { shareSongs(albumSongs, album.name); } },
     { icon: '&#9638;',   label: 'Share QR code', action: function() { showShareQrModal(albumSongs, album.name); } },
     { icon: '&#128465;', label: 'Delete all songs',  action: function() { deleteSongsFromDevice(albumSongs); } },
@@ -6649,8 +6679,18 @@ function showSongMenu(songId, songList, songKey) {
           showToast(msg || 'Nothing wrong with the file that I can see.', 8000);
         });
       } },
-    { icon: '&#9835;', label: 'Go to album',       action: function() { selectedAlbum = { name: song.album, artist: getBestAlbumArtistKey(song.album, song) }; render(); } },
-    { icon: '&#9834;', label: 'Go to artist',      action: function() { selectedAlbum = null; selectedArtist = song.artist; render(); } },
+    { icon: '&#9835;', label: 'Go to album',       action: function() {
+        selectedArtist = null;
+        selectedAlbum = { name: song.album, artist: getBestAlbumArtistKey(song.album, song) };
+        _exitSearchTo('albums');
+        render();
+      } },
+    { icon: '&#9834;', label: 'Go to artist',      action: function() {
+        selectedAlbum = null;
+        selectedArtist = song.artist;
+        _exitSearchTo('artists');
+        render();
+      } },
     'divider',
     { icon: '&#128257;', label: 'Share audio',   action: function() { shareSongs([song], song.title); } },
     { icon: '&#9638;',   label: 'Share QR code', action: function() { showShareQrModal([song]); } },
@@ -9773,6 +9813,13 @@ var _searchQuery = '';
  * Ranking keeps both. What has been typed so far still finds the record, and
  * a real name outranks a coincidence rather than being buried under it.
  */
+// Plain "does the typed text appear in this field at all", which is how the
+// song list has always matched. Guards the empty query, which would otherwise
+// be inside everything.
+function _hasSub(field, ql) {
+  return !!field && !!ql && String(field).toLowerCase().indexOf(ql) !== -1;
+}
+
 function _matchRank(field, qKey) {
   if (!field || qKey.length < 3) return 0;
   var hay = _wordKey(field);
@@ -9784,17 +9831,33 @@ function _matchRank(field, qKey) {
 /**
  * The albums a search turns up, best first.
  *
- * Three tiers, because "Nas" has to mean Illmatic before it means anything
+ * Four tiers, because "Nas" has to mean Illmatic before it means anything
  * else: records filed under that exact name, then names that merely start the
- * same way ("Nasheim Myrick"), then records they only guest on. Within a tier
- * the oldest comes first, the same order the artist's own page uses, so a
- * search lands on the run of albums rather than in the middle of it.
+ * same way ("Nasheim Myrick"), then records they only guest on, and last
+ * anything the typed text merely appears inside. Within a tier the oldest
+ * comes first, the same order the artist's own page uses, so a search lands on
+ * the run of albums rather than in the middle of it.
+ *
+ * That last tier is only ever reached through the ARTIST, never the album
+ * title, and that distinction is the whole point. The artist list matches on
+ * any part of a word, so searching "pac" puts 2Pac on the screen — and then
+ * listed no album of his at all, because "pac" does not start a word in
+ * "2pac". The artist was right there with nothing of his to open.
+ *
+ * Matching the album TITLE the same loose way would undo something decided
+ * deliberately: searching "Nas" must not turn up Musiq Soulchild's
+ * "Aijuswanaseing" because the letters n-a-s happen to sit inside it. An
+ * artist is a name somebody typed on purpose; a title is a sentence, and
+ * three letters land in the middle of one by accident all the time. So the
+ * loose test is applied only where the artist list already applies it, which
+ * can never add a record the search was not already showing the artist for.
  *
  * Keyed by what the album is actually filed under, so tapping a result opens
  * the record rather than an album that does not exist under that name.
  */
 function searchAlbumMatches(q) {
   var qKey = _wordKey(q);
+  var ql = String(q || '').toLowerCase();
   var seen = {};
   var out = [];
   songs.forEach(function(s) {
@@ -9807,16 +9870,24 @@ function searchAlbumMatches(q) {
     // albums being the one kind that did not was an oversight, and following a
     // guest verse to the record it lives on is half the point of a search.
     var guestHit = _matchRank(s.artist, qKey) > 0 || _matchRank(s.feat, qKey) > 0;
-    if (!ownRank && !guestHit) return;
+    // Exactly the test the artist list uses, on exactly the field it uses it
+    // on. If the search is showing you this artist, it can show you their
+    // records. Deliberately NOT applied to the album title — see above.
+    var artistSubHit = _hasSub(s.artist, ql) || _hasSub(artistKey, ql);
+    var rank;
+    if (ownRank)           rank = ownRank;  // 2 = their record, 1 = name starts the same
+    else if (guestHit)     rank = 0;        // a verse on somebody else's record
+    else if (artistSubHit) rank = -1;       // an artist the search is already listing
+    else return;
     var key = s.album + '|||' + artistKey;
     var at = seen[key];
     if (at === undefined) {
       seen[key] = out.length;
       out.push({ name: s.album, artist: artistKey, albumArtUri: s.albumArtUri,
-                 art: s.art, rank: ownRank, year: s.year });
+                 art: s.art, rank: rank, year: s.year });
     } else {
       var prev = out[at];
-      if (ownRank > prev.rank) prev.rank = ownRank; // a later track proves it is theirs
+      if (rank > prev.rank) prev.rank = rank; // a later track proves it is theirs
       if (!prev.year && s.year) prev.year = s.year;
     }
   });
@@ -10000,10 +10071,7 @@ function doSearch(q) {
     row.onclick = function() {
       selectedArtist = row.dataset.searchArtist;
       selectedAlbum = null;
-      currentTab = 'artists';
-      document.querySelectorAll('.tabs button').forEach(function(b) { b.classList.toggle('active', b.dataset.tab === 'artists'); });
-      _rememberSearch();
-      document.getElementById('searchBar').classList.add('hidden');
+      _exitSearchTo('artists');
       render();
     };
   });
@@ -10012,11 +10080,7 @@ function doSearch(q) {
     row.onclick = function() {
       selectedAlbum = { name: row.dataset.searchAlbum, artist: row.dataset.searchAlbumArtist };
       selectedArtist = null;
-      if (currentTab !== 'albums') { _prevTab = currentTab; }
-      currentTab = 'albums';
-      document.querySelectorAll('.tabs button').forEach(function(b) { b.classList.toggle('active', b.dataset.tab === 'albums'); });
-      _rememberSearch();
-      document.getElementById('searchBar').classList.add('hidden');
+      _exitSearchTo('albums');
       render();
     };
   });
