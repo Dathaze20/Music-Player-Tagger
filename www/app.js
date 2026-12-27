@@ -1026,12 +1026,42 @@ function maybeShowLegacyAppBanner() {
   }).catch(function() {});
 }
 
+/**
+ * The one setting that decides whether music survives leaving the app.
+ *
+ * This used to ask once in a lifetime. A flag was written the first time the
+ * banner was shown OR dismissed OR the exemption was found to be on, and from
+ * then on the function returned on its first line and never asked Android
+ * anything again. It was also only called from inside the first scan's success
+ * branch, so on later launches it did not run at all.
+ *
+ * Battery exemption is not a thing you set once. Android and Samsung's own
+ * battery manager take it back — after an update, after a spell of not using
+ * the app, or when "put unused apps to sleep" sweeps it up. When that happened
+ * the app went quiet about it forever: playback started dying in the
+ * background again and nothing on screen connected the two. "I could have
+ * sworn I had that fixed" is exactly what this produces.
+ *
+ * So: ask Android every time, and treat a dismissal as "not now" rather than
+ * "never". If the exemption is on, any snooze is cleared, so losing it later
+ * brings the banner straight back.
+ */
+var BATT_SNOOZE_MS = 14 * 24 * 60 * 60 * 1000;   // a fortnight
+
 function maybeShowBatteryBanner() {
   if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative()) return;
-  if (localStorage.getItem('muzio_battery_banner_done')) return;
   NativeBridge.isBatteryOptimizationExempt().then(function(res) {
-    if (res && res.exempt) { localStorage.setItem('muzio_battery_banner_done', '1'); return; }
-    var old = document.querySelector('.battery-banner');
+    var existing = document.querySelector('.battery-banner');
+    if (res && res.exempt) {
+      // Settled. Drop the snooze so a later revocation is caught at once
+      // rather than a fortnight afterwards.
+      try { localStorage.removeItem('muzio_battery_snooze'); } catch (e) {}
+      if (existing) existing.remove();
+      return;
+    }
+    var snoozed = parseInt(localStorage.getItem('muzio_battery_snooze') || '0', 10);
+    if (snoozed && (Date.now() - snoozed) < BATT_SNOOZE_MS) return;
+    var old = existing;
     if (old) return;
     var b = document.createElement('div');
     b.className = 'battery-banner';
@@ -1043,12 +1073,16 @@ function maybeShowBatteryBanner() {
       + '<button class="battery-banner-dismiss">&#10005;</button>';
     document.body.appendChild(b);
     b.querySelector('.battery-banner-fix').onclick = function() {
-      localStorage.setItem('muzio_battery_banner_done', '1');
+      // Deliberately records nothing. The old code wrote "done" here, BEFORE
+      // the system screen had even opened — so backing out of that screen
+      // without granting anything silenced the banner for good. Coming back
+      // to the app re-checks, and the banner goes only if it really is on.
       b.remove();
       NativeBridge.requestBatteryOptimizationExemption();
     };
     b.querySelector('.battery-banner-dismiss').onclick = function() {
-      localStorage.setItem('muzio_battery_banner_done', '1');
+      // "Not now", not "never".
+      try { localStorage.setItem('muzio_battery_snooze', String(Date.now())); } catch (e) {}
       b.remove();
     };
   }).catch(function() {});
@@ -2006,6 +2040,31 @@ function _rememberSearch() {
   _searchReturn = { q: _searchQuery, filter: searchFilter };
 }
 
+/**
+ * Leave the search for a tab, taking the search screen with you.
+ *
+ * Tapping an album card in the results did all of this by hand: move to the
+ * tab, light the right tab button, remember the search so Back comes back to
+ * it, and hide the bar. "Go to album" and "Go to artist" in a song's own menu
+ * did none of it — they set the selection and called render(), and render()
+ * deliberately leaves an open search alone so a background redraw cannot close
+ * it. So the album WAS selected and the screen never changed: you tapped Go to
+ * album on a song you had just searched for and nothing happened.
+ *
+ * Safe to call when no search is open, which is the usual case for those menu
+ * items — then it only makes sure the tab and its button agree.
+ */
+function _exitSearchTo(tab) {
+  if (currentTab !== tab) _prevTab = currentTab;
+  currentTab = tab;
+  document.querySelectorAll('.tabs button').forEach(function(b) {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  _rememberSearch();            // no-op when there is no search to remember
+  var bar = document.getElementById('searchBar');
+  if (bar) bar.classList.add('hidden');
+}
+
 // Reopen the remembered search. Returns false if there was none, so callers
 // can fall back to their usual navigation.
 function _restoreSearch() {
@@ -2189,6 +2248,40 @@ var audio = document.getElementById('audioEl');
 
 // ─── Derived Data ───
 
+/**
+ * Which cover do an album's own files agree on?
+ *
+ * Android does not store a picture per song. It hands each file an address
+ * built from its album_id — content://media/external/audio/albumart/<id> —
+ * and that bucket is only as good as the tags were when the file was scanned.
+ * A download that arrived untagged, or that Android filed under an id another
+ * record already owned, points at somebody else's cover.
+ *
+ * This used to take whichever song it reached first and had an address:
+ *
+ *     if (s.albumArtUri && !map[key].albumArtUri) map[key].albumArtUri = ...
+ *
+ * So in a 28-track album where 27 files agreed and ONE stray pointed at a
+ * different record, the stray won if it happened to come first — and the
+ * wrong cover spread to the album, to the artist's circle built from it, and
+ * to the mini player. Reproduced exactly that way before this was changed.
+ *
+ * Counting them and taking the majority lets the 27 win. It cannot rescue an
+ * album whose files ALL carry the same wrong id — nothing in the file says it
+ * is wrong — and that is what the tag editor's cover lookup is for.
+ *
+ * Ties break toward the address seen first, which is the old behaviour, so a
+ * two-file album where the two disagree looks exactly as it did before.
+ */
+function _votedArtUri(tally) {
+  if (!tally) return '';
+  var best = '', bestN = 0;
+  for (var u in tally) {
+    if (tally[u] > bestN) { bestN = tally[u]; best = u; }
+  }
+  return best;
+}
+
 function getArtists() {
   if (_artistsCache) return _artistsCache;
   var map = {};
@@ -2207,11 +2300,11 @@ function getArtists() {
     var custom = (s.art && s.art.indexOf('data:') === 0) ? s.art : '';
     var al = map[key].albums[s.album];
     if (!al) {
-      map[key].albums[s.album] = { year: s.year, uri: s.albumArtUri || '', custom: custom };
+      al = map[key].albums[s.album] = { year: s.year, uris: Object.create(null), custom: custom };
     } else {
-      if (!al.uri && s.albumArtUri) al.uri = s.albumArtUri;
-      if (!al.custom && custom)     al.custom = custom;
+      if (!al.custom && custom) al.custom = custom;
     }
+    if (s.albumArtUri) al.uris[s.albumArtUri] = (al.uris[s.albumArtUri] || 0) + 1;
     map[key].count++;
     if (!map[key].albumArtist && s.albumArtist) map[key].albumArtist = s.albumArtist;
   });
@@ -2240,7 +2333,7 @@ function getArtists() {
     });
     var uris = [];
     for (var i = 0; i < ordered.length && uris.length < 4; i++) {
-      var u = albums[ordered[i]].custom || albums[ordered[i]].uri;
+      var u = albums[ordered[i]].custom || _votedArtUri(albums[ordered[i]].uris);
       if (u && uris.indexOf(u) === -1) uris.push(u);
     }
     return uris;
@@ -2343,16 +2436,17 @@ function getAlbums(filter) {
     var artistKey = albumGroupKeyOf(s);
     var key = s.album + '|||' + artistKey;
     var art = safeArtUrl(s.art);
-    if (!map[key]) map[key] = { artist: artistKey, year: s.year, art: art, count: 0, type: s.type || 'Album', albumArtUri: '', genre: s.genre || '' };
+    if (!map[key]) map[key] = { artist: artistKey, year: s.year, art: art, count: 0, type: s.type || 'Album', artUris: Object.create(null), genre: s.genre || '' };
     map[key].count++;
     if (art && !map[key].art) map[key].art = art;
     if (s.genre && !map[key].genre) map[key].genre = s.genre;
-    if (s.albumArtUri && !map[key].albumArtUri) map[key].albumArtUri = s.albumArtUri;
+    // Counted, not first-wins — see _votedArtUri.
+    if (s.albumArtUri) map[key].artUris[s.albumArtUri] = (map[key].artUris[s.albumArtUri] || 0) + 1;
   });
   var all = Object.keys(map).map(function(key) {
     var name = key.split('|||')[0];
     var d = map[key];
-    return { name: name, artist: d.artist, year: d.year, art: d.art, albumArtUri: d.albumArtUri || '', songCount: d.count, type: d.type, genre: d.genre || '' };
+    return { name: name, artist: d.artist, year: d.year, art: d.art, albumArtUri: _votedArtUri(d.artUris), songCount: d.count, type: d.type, genre: d.genre || '' };
   });
 
   _albumsCache = all;
@@ -2586,12 +2680,13 @@ function getArtistAlbums(name) {
   list.forEach(function(s) {
     var art = safeArtUrl(s.art);
     if (!map[s.album]) {
-      map[s.album] = { year: s.year, art: art, count: 0, type: s.type, albumArtUri: '',
-                       artistKey: albumGroupKeyOf(s) };
+      map[s.album] = { year: s.year, art: art, count: 0, type: s.type,
+                       artUris: Object.create(null), artistKey: albumGroupKeyOf(s) };
     }
     map[s.album].count++;
     if (art && !map[s.album].art) map[s.album].art = art;
-    if (s.albumArtUri && !map[s.album].albumArtUri) map[s.album].albumArtUri = s.albumArtUri;
+    // Counted, not first-wins — see _votedArtUri.
+    if (s.albumArtUri) map[s.album].artUris[s.albumArtUri] = (map[s.album].artUris[s.albumArtUri] || 0) + 1;
   });
   return Object.keys(map).map(function(a) {
     // The album is filed under its album artist, which is not always the artist
@@ -2601,7 +2696,7 @@ function getArtistAlbums(name) {
     // reading "1 song" that turns into "0 songs" when tapped.
     var d = map[a];
     var real = getAlbumSongs(a, d.artistKey);
-    return { name: a, artist: d.artistKey, year: d.year, art: d.art, albumArtUri: d.albumArtUri || '',
+    return { name: a, artist: d.artistKey, year: d.year, art: d.art, albumArtUri: _votedArtUri(d.artUris),
              songCount: real.length || d.count, type: d.type };
   }).sort(function(a, b) {
     var ya = parseInt(a.year) || 9999;
@@ -4457,8 +4552,13 @@ function renderAlbumDetail(el) {
     if (albumSongs[_ai].art && albumSongs[_ai].art.startsWith('data:')) { customAlbumArt = albumSongs[_ai].art; break; }
   }
 
-  var heroGrad = (function(){ var g = getGrad(selectedAlbum.name); return 'linear-gradient(135deg,' + g[0] + ',' + g[1] + ')'; })();
-  var heroInit = selectedAlbum.name.split(' ').map(function(w){return w[0]||'';}).join('').substring(0,2).toUpperCase();
+  // A download with no album tag groups under an empty name, which used to
+  // print a blank heading over a blank cover — the page looked broken rather
+  // than untagged. The GROUPING still keys on the real (empty) name; only what
+  // is shown changes, so nothing here moves a song into a different record.
+  var heroName = selectedAlbum.name || 'No album';
+  var heroGrad = (function(){ var g = getGrad(heroName); return 'linear-gradient(135deg,' + g[0] + ',' + g[1] + ')'; })();
+  var heroInit = heroName.split(' ').map(function(w){return w[0]||'';}).join('').substring(0,2).toUpperCase();
 
   var html = '<div class="detail-header">'
     + '<div style="position:relative;width:200px;height:200px;border-radius:16px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,0.5);flex-shrink:0;">'
@@ -4467,7 +4567,7 @@ function renderAlbumDetail(el) {
         ? '<img src="' + customAlbumArt + '" style="position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;">'
         : albumArtUri ? '<div class="art-lazy" data-lazy-uri="' + escHtml(albumArtUri) + '" data-fill="1" style="position:absolute;top:0;left:0;right:0;bottom:0;"></div>' : '')
     + '</div>'
-    + '<div class="detail-title">' + escHtml(selectedAlbum.name) + '</div>'
+    + '<div class="detail-title">' + escHtml(heroName) + '</div>'
     + '<div class="detail-artist">' + escHtml(selectedAlbum.artist) + '</div>'
     + '<div class="detail-info">';
   if (first.type) html += '<span class="detail-type ' + typeClass + '">' + first.type + '</span>';
@@ -5194,17 +5294,29 @@ function renderNowPlaying() {
   var npAlbumBtnEl = document.getElementById('npAlbumBtn');
   if (npAlbumBtnEl && currentSong) {
     var _tapAlbum  = (currentSong.album && currentSong.album !== 'Unknown Album') ? currentSong.album : null;
-    if (_tapAlbum) {
+    // A freshly downloaded file often has no album tag, and the line above
+    // then shows the ARTIST instead — see the header markup. It used to get no
+    // click handler at all in that case, so the one thing on screen under
+    // "Playing From" was dead: you played a download, reached for the name
+    // above it, and nothing happened until you tagged the record by hand.
+    // Whatever the line is showing is now what tapping it opens.
+    var _tapArtistFallback = !_tapAlbum ? (currentSong.artist || '') : '';
+    if (_tapAlbum || _tapArtistFallback) {
       npAlbumBtnEl.onclick = function() {
         showNowPlaying = false;
         var npEl = document.getElementById('nowPlaying');
         if (npEl) npEl.classList.add('hidden');
         _npSeekEl = null; _npFillEl = null; _npTime0El = null;
-        var _tapArtist = getBestAlbumArtistKey(_tapAlbum, currentSong);
-        selectedAlbum  = { name: _tapAlbum, artist: _tapArtist };
-        selectedArtist = null;
         _prevTab = currentTab; // remember which tab to return to on back
-        currentTab = 'albums';
+        if (_tapAlbum) {
+          selectedAlbum  = { name: _tapAlbum, artist: getBestAlbumArtistKey(_tapAlbum, currentSong) };
+          selectedArtist = null;
+          currentTab = 'albums';
+        } else {
+          selectedAlbum  = null;
+          selectedArtist = _tapArtistFallback;
+          currentTab = 'artists';
+        }
         updateMiniPlayer();
         render();
       };
@@ -6583,7 +6695,12 @@ function showAlbumMenu(album) {
     }},
     'divider',
     { icon: '&#9998;',   label: 'Tag editor',       action: function() { openEditModal(album.name, album.artist); } },
-    { icon: '&#9835;',   label: 'Go to artist',     action: function() { selectedAlbum = null; selectedArtist = artistPageNameFor(album.name, album.artist); render(); } },
+    { icon: '&#9835;',   label: 'Go to artist',     action: function() {
+        selectedAlbum = null;
+        selectedArtist = artistPageNameFor(album.name, album.artist);
+        _exitSearchTo('artists');
+        render();
+      } },
     { icon: '&#128257;', label: 'Share album',    action: function() { shareSongs(albumSongs, album.name); } },
     { icon: '&#9638;',   label: 'Share QR code', action: function() { showShareQrModal(albumSongs, album.name); } },
     { icon: '&#128465;', label: 'Delete all songs',  action: function() { deleteSongsFromDevice(albumSongs); } },
@@ -6649,8 +6766,18 @@ function showSongMenu(songId, songList, songKey) {
           showToast(msg || 'Nothing wrong with the file that I can see.', 8000);
         });
       } },
-    { icon: '&#9835;', label: 'Go to album',       action: function() { selectedAlbum = { name: song.album, artist: getBestAlbumArtistKey(song.album, song) }; render(); } },
-    { icon: '&#9834;', label: 'Go to artist',      action: function() { selectedAlbum = null; selectedArtist = song.artist; render(); } },
+    { icon: '&#9835;', label: 'Go to album',       action: function() {
+        selectedArtist = null;
+        selectedAlbum = { name: song.album, artist: getBestAlbumArtistKey(song.album, song) };
+        _exitSearchTo('albums');
+        render();
+      } },
+    { icon: '&#9834;', label: 'Go to artist',      action: function() {
+        selectedAlbum = null;
+        selectedArtist = song.artist;
+        _exitSearchTo('artists');
+        render();
+      } },
     'divider',
     { icon: '&#128257;', label: 'Share audio',   action: function() { shareSongs([song], song.title); } },
     { icon: '&#9638;',   label: 'Share QR code', action: function() { showShareQrModal([song]); } },
@@ -7525,6 +7652,8 @@ function pushPlaybackPosition(force) {
  */
 var _restoreSongFn = null;
 var _restoreSongTime = 0;
+// Enough of the song to show it before the library is loaded. See saveUIState.
+var _restoreSongSnap = null;
 
 /**
  * Put a queue back behind the song that is playing.
@@ -7572,10 +7701,41 @@ function primeRestoredSong() {
   for (var i = 0; i < songs.length; i++) {
     if (songs[i].fn === _restoreSongFn) { match = songs[i]; break; }
   }
-  if (!match) return;
+
+  // Not in the library yet. On the first pass that is the ordinary case for a
+  // big library: only the preview is loaded, and the song may be past it. The
+  // saved snapshot is enough to put the player back now rather than after
+  // IndexedDB has handed over everything, and it carries the content URI, so
+  // the song can be played from it too. This call runs again once the library
+  // is whole, and the real song replaces this one below.
+  if (!match) {
+    if (_restoreSongSnap && !currentSong) {
+      var prov = {};
+      Object.keys(_restoreSongSnap).forEach(function(k) { prov[k] = _restoreSongSnap[k]; });
+      prov.id = genId();
+      prov.url = '';
+      prov.fav = false;
+      prov.playCount = 0;
+      // Marked so the swap below can tell it has been standing in, and so
+      // nothing mistakes it for a song that belongs to the library.
+      prov._provisional = true;
+      currentSong = prov;
+      currentTime = _restoreSongTime;
+      duration    = prov.dur || 0;
+      ensureSongUrl(prov);
+      updateMiniPlayer();
+    }
+    return;
+  }
+
+  // The real song is here. Carry over anything the stand-in has been doing —
+  // if it started playing, its position is the live one and resetting it to
+  // the saved time would jump the track backwards under the user.
+  var standIn = currentSong && currentSong._provisional;
+  var liveTime = standIn ? currentTime : null;
   currentSong = match;
-  currentTime = _restoreSongTime;
-  duration    = match.dur || 0;
+  currentTime = (standIn && (isPlaying || audio.src)) ? liveTime : _restoreSongTime;
+  duration    = match.dur || duration || 0;
   if (!queue.length) queue = rebuildQueue(_restoreQueueFns, match);
   // Never disturb playback that has already started.
   if (isPlaying || audio.src) { _restoreSongFn = null; return; }
@@ -8306,6 +8466,37 @@ function searchCoverArtOnWeb(song) {
   } else {
     window.open(url, '_blank');
   }
+}
+
+/**
+ * The song as the editor currently shows it, not as it was stored.
+ *
+ * AI Fill was handed the song object the editor was opened with, so it always
+ * searched the OLD tags. Correcting a misspelt album in the box and pressing
+ * AI Fill again looked up the misspelling again and came back with nothing —
+ * reported as the button being "stubborn": you had typed the record's exact
+ * name and it still said no. Whatever is in the boxes is the user's best
+ * information about the record, so that is what gets searched.
+ *
+ * Falls back to the stored value per field, so a box the editor does not have
+ * behaves as it always did.
+ */
+function _songFromEditor(song) {
+  function box(id, fallback) {
+    var el = document.getElementById(id);
+    if (!el) return fallback || '';
+    var v = String(el.value || '').trim();
+    return v || fallback || '';
+  }
+  var edited = {};
+  Object.keys(song).forEach(function(k) { edited[k] = song[k]; });
+  edited.title       = box('teTitle',       song.title);
+  edited.artist      = box('teArtist',      song.artist);
+  edited.album       = box('teAlbum',       song.album);
+  edited.albumArtist = box('teAlbumArtist', song.albumArtist);
+  edited.year        = box('teYear',        song.year);
+  edited.genre       = box('teGenre',       song.genre);
+  return edited;
 }
 
 // Primary AI Fill: MusicBrainz first (free, always), Gemini fills remaining gaps if key set.
@@ -9080,7 +9271,10 @@ function openSongEditModal(songId, songKey) {
   // offers the other two ways of getting a cover now, with that same picker
   // kept as the last entry — the one that always works.
   document.getElementById('teArtPencil').onclick = function() {
-    openCoverArtMenu(song, {
+    // Search what the boxes say, not what was stored — correcting the album
+    // name and then asking for the cover searched the old name, so a record
+    // as well known as "Born Again" could come back with nothing.
+    openCoverArtMenu(_songFromEditor(song), {
       subtitle: song.title || song.fn || '',
       hasArt: hasArtAlready,
       apply: showPendingArt,
@@ -9183,7 +9377,7 @@ function openSongEditModal(songId, songKey) {
       teAiBtn.onclick = function() {
         teAiBtn.disabled = true; teAiBtn.textContent = 'Looking up…';
         teAiBtn.classList.remove('is-suggesting');
-        aiFill(song).then(function(result) {
+        aiFill(_songFromEditor(song)).then(function(result) {
           teAiBtn.disabled = false; teAiBtn.innerHTML = '&#10004; Done';
           var filled = 0;
           [
@@ -9213,7 +9407,26 @@ function openSongEditModal(songId, songKey) {
           if (filled > 0) {
             showToast(fillResultToast(result));
           } else {
-            showToast('Already complete — nothing to fill', 3000);
+            // "Already complete — nothing to fill" was said in two very
+            // different situations: the record genuinely had every field, and
+            // the lookups found nothing at all. The second is not completeness
+            // and saying so sent people hunting for a fault in their tags.
+            // Tell them apart, and when there is no key say that the AI half
+            // never ran — MusicBrainz alone often has no answer for a mixtape
+            // or a bootleg.
+            var stillEmpty = ['teArtist', 'teAlbum', 'teYear', 'teGenre'].filter(function(id) {
+              var el = document.getElementById(id);
+              return el && !String(el.value || '').trim();
+            }).length;
+            if (!stillEmpty) {
+              showToast('Already complete — nothing to fill', 3000);
+            } else if (!apiKey) {
+              showToast('Nothing found in the music database. Add a free Gemini key '
+                        + 'in the menu and AI Fill can answer too.', 6000);
+            } else {
+              showToast('Nothing found for this one. Check the album name and '
+                        + 'artist spelling, then try again.', 5000);
+            }
           }
         }).catch(function(err) {
           teAiBtn.disabled = false; teAiBtn.innerHTML = '&#10024; AI Fill';
@@ -9773,6 +9986,13 @@ var _searchQuery = '';
  * Ranking keeps both. What has been typed so far still finds the record, and
  * a real name outranks a coincidence rather than being buried under it.
  */
+// Plain "does the typed text appear in this field at all", which is how the
+// song list has always matched. Guards the empty query, which would otherwise
+// be inside everything.
+function _hasSub(field, ql) {
+  return !!field && !!ql && String(field).toLowerCase().indexOf(ql) !== -1;
+}
+
 function _matchRank(field, qKey) {
   if (!field || qKey.length < 3) return 0;
   var hay = _wordKey(field);
@@ -9784,17 +10004,33 @@ function _matchRank(field, qKey) {
 /**
  * The albums a search turns up, best first.
  *
- * Three tiers, because "Nas" has to mean Illmatic before it means anything
+ * Four tiers, because "Nas" has to mean Illmatic before it means anything
  * else: records filed under that exact name, then names that merely start the
- * same way ("Nasheim Myrick"), then records they only guest on. Within a tier
- * the oldest comes first, the same order the artist's own page uses, so a
- * search lands on the run of albums rather than in the middle of it.
+ * same way ("Nasheim Myrick"), then records they only guest on, and last
+ * anything the typed text merely appears inside. Within a tier the oldest
+ * comes first, the same order the artist's own page uses, so a search lands on
+ * the run of albums rather than in the middle of it.
+ *
+ * That last tier is only ever reached through the ARTIST, never the album
+ * title, and that distinction is the whole point. The artist list matches on
+ * any part of a word, so searching "pac" puts 2Pac on the screen — and then
+ * listed no album of his at all, because "pac" does not start a word in
+ * "2pac". The artist was right there with nothing of his to open.
+ *
+ * Matching the album TITLE the same loose way would undo something decided
+ * deliberately: searching "Nas" must not turn up Musiq Soulchild's
+ * "Aijuswanaseing" because the letters n-a-s happen to sit inside it. An
+ * artist is a name somebody typed on purpose; a title is a sentence, and
+ * three letters land in the middle of one by accident all the time. So the
+ * loose test is applied only where the artist list already applies it, which
+ * can never add a record the search was not already showing the artist for.
  *
  * Keyed by what the album is actually filed under, so tapping a result opens
  * the record rather than an album that does not exist under that name.
  */
 function searchAlbumMatches(q) {
   var qKey = _wordKey(q);
+  var ql = String(q || '').toLowerCase();
   var seen = {};
   var out = [];
   songs.forEach(function(s) {
@@ -9807,16 +10043,24 @@ function searchAlbumMatches(q) {
     // albums being the one kind that did not was an oversight, and following a
     // guest verse to the record it lives on is half the point of a search.
     var guestHit = _matchRank(s.artist, qKey) > 0 || _matchRank(s.feat, qKey) > 0;
-    if (!ownRank && !guestHit) return;
+    // Exactly the test the artist list uses, on exactly the field it uses it
+    // on. If the search is showing you this artist, it can show you their
+    // records. Deliberately NOT applied to the album title — see above.
+    var artistSubHit = _hasSub(s.artist, ql) || _hasSub(artistKey, ql);
+    var rank;
+    if (ownRank)           rank = ownRank;  // 2 = their record, 1 = name starts the same
+    else if (guestHit)     rank = 0;        // a verse on somebody else's record
+    else if (artistSubHit) rank = -1;       // an artist the search is already listing
+    else return;
     var key = s.album + '|||' + artistKey;
     var at = seen[key];
     if (at === undefined) {
       seen[key] = out.length;
       out.push({ name: s.album, artist: artistKey, albumArtUri: s.albumArtUri,
-                 art: s.art, rank: ownRank, year: s.year });
+                 art: s.art, rank: rank, year: s.year });
     } else {
       var prev = out[at];
-      if (ownRank > prev.rank) prev.rank = ownRank; // a later track proves it is theirs
+      if (rank > prev.rank) prev.rank = rank; // a later track proves it is theirs
       if (!prev.year && s.year) prev.year = s.year;
     }
   });
@@ -10000,10 +10244,7 @@ function doSearch(q) {
     row.onclick = function() {
       selectedArtist = row.dataset.searchArtist;
       selectedAlbum = null;
-      currentTab = 'artists';
-      document.querySelectorAll('.tabs button').forEach(function(b) { b.classList.toggle('active', b.dataset.tab === 'artists'); });
-      _rememberSearch();
-      document.getElementById('searchBar').classList.add('hidden');
+      _exitSearchTo('artists');
       render();
     };
   });
@@ -10012,11 +10253,7 @@ function doSearch(q) {
     row.onclick = function() {
       selectedAlbum = { name: row.dataset.searchAlbum, artist: row.dataset.searchAlbumArtist };
       selectedArtist = null;
-      if (currentTab !== 'albums') { _prevTab = currentTab; }
-      currentTab = 'albums';
-      document.querySelectorAll('.tabs button').forEach(function(b) { b.classList.toggle('active', b.dataset.tab === 'albums'); });
-      _rememberSearch();
-      document.getElementById('searchBar').classList.add('hidden');
+      _exitSearchTo('albums');
       render();
     };
   });
@@ -10393,9 +10630,172 @@ function _testGeminiKeyQuietly() {
   });
 }
 
+// ─── Rate & Share ───
+
+// Open a link the way the API-key sheet does: the native browser when there
+// is one, a new tab otherwise.
+function _openLink(url) {
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isNative()) {
+    NativeBridge.openExternal(url).catch(function() {
+      showToast('Could not open the browser', 3000);
+    });
+  } else {
+    window.open(url, '_blank');
+  }
+}
+
+// An Android WebView has no navigator.clipboard.writeText, so fall back to a
+// hidden textarea and execCommand, which it does have.
+function _copyText(text) {
+  function viaTextarea() {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-1000px;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    showToast(ok ? 'Link copied' : 'Could not copy the link', ok ? 1800 : 3000);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function() {
+      showToast('Link copied', 1800);
+    }, viaTextarea);
+  } else {
+    viaTextarea();
+  }
+}
+
+function _sheetHeader(title, note) {
+  return '<div class="bs-title">' + escHtml(title) + '</div>'
+       + '<div class="bs-meta" style="white-space:normal;line-height:1.5;">' + escHtml(note) + '</div>';
+}
+
+/**
+ * "Rate My Music".
+ *
+ * There is no app store to send anyone to. The only rating this app has is a
+ * GitHub star, and GitHub needs a free account — a real wall for anyone who
+ * is not a developer. People were being told "give me a star", landing on a
+ * page they did not recognise, and giving up.
+ *
+ * So say what it is BEFORE sending them rather than after. Someone who reads
+ * this and taps through knows what they are signing up for; someone who does
+ * not can send a thank-you instead, which costs them nothing and still says
+ * the app was worth opening.
+ */
+function showRateSheet() {
+  toggleDrawer(false);
+  openBottomSheet(
+    _sheetHeader('Rate This App',
+      'A star is this app\u2019s version of a like \u2014 it is how people find it. ' +
+      'It needs a free GitHub account, which takes about a minute.'),
+    [
+      { icon: '&#11088;', label: 'Star it on GitHub',
+        action: function() { _openLink('https://github.com/' + GITHUB_REPO); } },
+      { icon: '&#128172;', label: 'Just say thanks instead',
+        action: function() {
+          _openLink('https://github.com/' + GITHUB_REPO
+                    + '/issues/new?title=' + encodeURIComponent('Thanks!'));
+        } },
+    ]);
+}
+
+/**
+ * "Share My Music" — hand somebody the app itself.
+ *
+ * The existing QR code shares SONGS over Wi-Fi and needs both phones on the
+ * same network. This one is just the download page, so it works anywhere.
+ */
+function showShareAppSheet() {
+  toggleDrawer(false);
+  var url = 'https://github.com/' + GITHUB_REPO + '/releases/latest';
+  openBottomSheet(
+    _sheetHeader('Share This App',
+      'Send somebody My Music itself \u2014 not your songs. They can install it '
+      + 'straight from this, with no account.'),
+    [
+      // The QR is first because the common case is somebody standing in front
+      // of you: they point a camera at the screen and the download starts.
+      { icon: '&#9638;',   label: 'Show a QR code to scan',
+        action: function() { showAppQrModal(url); } },
+      { icon: '&#128279;', label: 'Copy the download link',
+        action: function() { _copyText(url); } },
+      { icon: '&#127758;', label: 'Open the download page',
+        action: function() { _openLink(url); } },
+    ]);
+}
+
+// A QR of a plain URL. Unlike showShareQrModal this starts no server and
+// needs no Wi-Fi — there is nothing to serve, just a link to carry.
+function showAppQrModal(url) {
+  var overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;';
+  var card = document.createElement('div');
+  card.style.cssText = 'background:var(--bg-secondary);border-radius:20px;padding:24px;width:100%;max-width:340px;display:flex;flex-direction:column;align-items:center;gap:14px;';
+
+  var title = document.createElement('div');
+  title.style.cssText = 'font-weight:700;font-size:16px;text-align:center;';
+  title.textContent = 'Install My Music';
+  card.appendChild(title);
+
+  var qrWrap = document.createElement('div');
+  qrWrap.style.cssText = 'width:240px;height:240px;border-radius:12px;background:#fff;display:flex;align-items:center;justify-content:center;color:#333;';
+  qrWrap.textContent = '…';
+  card.appendChild(qrWrap);
+
+  var hint = document.createElement('div');
+  hint.style.cssText = 'font-size:12px;color:var(--text-faint);text-align:center;line-height:1.5;';
+  hint.textContent = 'Point a phone camera at this to download the app.\nNo Wi-Fi sharing or account needed.';
+  card.appendChild(hint);
+
+  var closeBtn = document.createElement('button');
+  closeBtn.style.cssText = 'padding:10px 32px;border-radius:24px;border:none;background:var(--primary);color:#fff;font-size:15px;font-weight:600;';
+  closeBtn.textContent = 'Close';
+  function dismiss() { if (overlay.parentNode) document.body.removeChild(overlay); }
+  closeBtn.onclick = dismiss;
+  overlay.onclick = function(e) { if (e.target === overlay) dismiss(); };
+  card.appendChild(closeBtn);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isNative() && NativeBridge.generateQrCode) {
+    NativeBridge.generateQrCode(url, 600).then(function(dataUrl) {
+      var img = document.createElement('img');
+      img.style.cssText = 'width:240px;height:240px;border-radius:12px;object-fit:contain;';
+      img.src = dataUrl;
+      qrWrap.innerHTML = '';
+      qrWrap.appendChild(img);
+    }).catch(function() {
+      qrWrap.textContent = 'QR unavailable';
+      hint.textContent = url;
+    });
+  } else {
+    qrWrap.textContent = 'QR unavailable';
+    hint.textContent = url;
+  }
+}
+
+document.getElementById('rateAppBtn').onclick = showRateSheet;
+document.getElementById('shareAppBtn').onclick = showShareAppSheet;
+
 document.getElementById('clearLibBtn').onclick = function() {
   toggleDrawer(false);
-  if (confirm('Clear your entire library? This cannot be undone.')) {
+  // The old wording was "Clear your entire library? This cannot be undone."
+  // which reads as though it deletes the music. It does not — the files stay
+  // on the phone and Rescan Library builds the list back. What it really
+  // destroys is every correction made since: tags, covers found by hand, play
+  // counts, favourites and playlists. That is the part worth warning about,
+  // and the part Export Backup can save first.
+  if (confirm(
+      'Clear your library list?\n\n' +
+      'Your music files are NOT deleted — they stay on your phone, and ' +
+      'Rescan Library builds the list back.\n\n' +
+      'But you WILL lose every tag you fixed, every cover you added, your ' +
+      'play counts, favourites and playlists. That cannot be undone.\n\n' +
+      'Use Export Backup first if you want to keep them.')) {
     audio.pause();
     isPlaying = false;
     songs = [];
@@ -10432,6 +10832,15 @@ var _profilePhoto = localStorage.getItem('muzio_profile_photo') || '';
 function _renderProfile() {
   var nameEl = document.getElementById('profileNameDisplay');
   if (nameEl) nameEl.textContent = _profileName || 'User';
+
+  // "Tap to edit name • tap photo to change" earns its place exactly once —
+  // the first time, when there is nothing on screen to suggest either is
+  // tappable. Once a name or a photo has been set, the line has taught what
+  // it had to teach and is just two rows of grey text above the menu. The
+  // pencil button beside it stays, and still says the same thing.
+  var sub = document.querySelector('.profile-sub');
+  if (sub) sub.classList.toggle('hidden', !!(_profileName || _profilePhoto));
+
   var inner = document.getElementById('profileAvatarInner');
   if (!inner) return;
   if (_profilePhoto) {
@@ -11093,6 +11502,88 @@ function autoCheckForUpdates() {
   });
 }
 
+/**
+ * The download, shown without taking the screen hostage.
+ *
+ * The update dialog used to own the phone while an APK came down: it said
+ * "Keep this open until it finishes", and tap-to-dismiss was switched off so
+ * you could not leave even by accident. For a 20 MB file on a slow connection
+ * that is a minute of standing still, unable to play the music the app is for.
+ *
+ * Nothing about the download needs the dialog. It runs on a native thread and
+ * finishes on its own whether anything is on screen or not. So the dialog can
+ * be closed and this banner carries the progress instead — the same shape as
+ * the "an update is available" nudge, so it reads as the same conversation
+ * continuing rather than a new thing appearing.
+ */
+var _updDlPct = null;
+
+function _updShowDownloadBanner(pct, bytes, total) {
+  _updDlPct = pct;
+  var n = document.getElementById('updDlBanner');
+  if (!n) {
+    n = document.createElement('div');
+    n.className = 'upd-nudge upd-dl';
+    n.id = 'updDlBanner';
+    n.innerHTML =
+        '<span class="upd-nudge-icon">&#8595;</span>'
+      + '<span class="upd-nudge-text">'
+      +   '<span class="upd-nudge-title" id="updDlTitle">Downloading update\u2026</span>'
+      +   '<span class="upd-nudge-sub" id="updDlSub">Starting\u2026</span>'
+      +   '<span class="upd-dl-track"><span class="upd-dl-bar" id="updDlBar"></span></span>'
+      + '</span>';
+    document.body.appendChild(n);
+  }
+  // Sit under the tabs rather than on top of them. The nudge can overlap them
+  // because it says its piece and goes; this one is up for as long as the
+  // download takes, and hiding the song counts for a minute is not on. Read
+  // off the real element so a larger system font moves it too.
+  var tabs = document.querySelector('.tabs');
+  if (tabs) {
+    var below = Math.round(tabs.getBoundingClientRect().bottom) + 8;
+    if (below > 0) n.style.top = below + 'px';
+  }
+  var bar = document.getElementById('updDlBar');
+  var sub = document.getElementById('updDlSub');
+  if (bar) bar.style.width = pct + '%';
+  if (sub) {
+    sub.textContent = total
+      ? pct + '%  \u00b7  ' + (bytes / 1048576).toFixed(1) + ' of ' + (total / 1048576).toFixed(1) + ' MB'
+      : pct + '%';
+  }
+  // The menu row says it too, for anyone who opens the menu to look.
+  var label = document.getElementById('checkUpdateLabel');
+  if (label) label.textContent = 'Downloading\u2026 ' + pct + '%';
+}
+
+function _updFinishDownloadBanner(message) {
+  _updDlPct = null;
+  var n = document.getElementById('updDlBanner');
+  if (n) {
+    var title = document.getElementById('updDlTitle');
+    var sub = document.getElementById('updDlSub');
+    var bar = document.getElementById('updDlBar');
+    if (title) title.textContent = message || 'Download finished';
+    if (sub) sub.textContent = 'Opening the installer\u2026';
+    if (bar) bar.style.width = '100%';
+    setTimeout(function() { if (n.parentNode) n.remove(); }, 2600);
+  }
+  var label = document.getElementById('checkUpdateLabel');
+  if (label && label.textContent.indexOf('Downloading') === 0) {
+    label.textContent = 'Check for Updates';
+  }
+}
+
+function _updFailDownloadBanner() {
+  _updDlPct = null;
+  var n = document.getElementById('updDlBanner');
+  if (n && n.parentNode) n.remove();
+  var label = document.getElementById('checkUpdateLabel');
+  if (label && label.textContent.indexOf('Downloading') === 0) {
+    label.textContent = 'Check for Updates';
+  }
+}
+
 function _promptUpdate(rel, apk, ahead) {
   var mb = apk.size ? (apk.size / 1048576).toFixed(1) + ' MB' : '';
   // Being several behind is worth saying out loud, so it is clear this one
@@ -11129,11 +11620,21 @@ function _promptUpdate(rel, apk, ahead) {
     + '</div>';
 
   function close() { overlay.remove(); card.remove(); }
+  // Dismiss the dialog without touching the download. Used by the overlay and
+  // by the button that replaces the Download row once one is under way.
+  function hideButKeepDownloading() {
+    close();
+    if (_updDlPct !== null) {
+      showToast('Still downloading — the installer opens when it is ready', 3000);
+    }
+  }
   overlay.onclick = close;
   document.body.appendChild(overlay);
   document.body.appendChild(card);
   card.querySelector('#updLater').onclick = close;
-  card.querySelector('#updNow').onclick = function() {
+  card.querySelector('#updNow').onclick = startDownload;
+
+  function startDownload() {
     var url = apk.browser_download_url;
     var native = typeof NativeBridge !== 'undefined' && NativeBridge.isNative()
               && NativeBridge.downloadAndInstallApk;
@@ -11151,32 +11652,57 @@ function _promptUpdate(rel, apk, ahead) {
     var bar  = card.querySelector('#updProgressBar');
     var text = card.querySelector('#updProgressText');
     var hint = card.querySelector('#updHint');
-    card.querySelector('#updButtons').classList.add('hidden');
+    var buttons = card.querySelector('#updButtons');
+    // "Later" becomes the way out of a download that is already running: the
+    // dialog goes, the download does not. Replacing the row rather than
+    // leaving "Download" there stops anyone starting a second one.
+    buttons.innerHTML = '<button id="updHide" class="btn btn-secondary" style="flex:1;">'
+                      + 'Keep using the app</button>';
+    buttons.querySelector('#updHide').onclick = hideButKeepDownloading;
     wrap.classList.remove('hidden');
-    if (hint) hint.textContent = 'Keep this open until it finishes.';
-    overlay.onclick = null;   // a stray tap must not cancel a download
+    if (hint) hint.textContent = 'You can close this \u2014 it keeps downloading, '
+                               + 'and the installer opens when it is done.';
+    // Closing no longer cancels anything, so a stray tap costs nothing: the
+    // download runs on a native thread and the banner carries the progress.
+    overlay.onclick = hideButKeepDownloading;
 
     NativeBridge.downloadAndInstallApk(url, apk.name || 'MyMusic-update.apk', function(p) {
       var pct = (p && typeof p.percent === 'number') ? p.percent : 0;
+      // The card may be gone — the user is allowed to close it now — so the
+      // banner is the one that always gets told. Writing to a detached node
+      // is harmless, which keeps this free of "is it still open" checks.
       bar.style.width = pct + '%';
       text.textContent = pct + '%  ·  ' + ((p.bytes || 0) / 1048576).toFixed(1)
         + ' of ' + ((p.total || 0) / 1048576).toFixed(1) + ' MB';
+      _updShowDownloadBanner(pct, p.bytes || 0, p.total || 0);
     }).then(function(r) {
       if (r && r.needsPermission) {
         close();
+        _updFailDownloadBanner();
         showToast('Allow My Music to install apps, then press Update again', 6000);
         NativeBridge.openInstallPermissionSettings();
         return;
       }
       text.textContent = 'Downloaded — opening the installer…';
+      _updFinishDownloadBanner('Downloaded v' + (rel.tag_name || '').replace(/^v/, ''));
       setTimeout(close, 1500);
     }).catch(function(err) {
+      _updFailDownloadBanner();
+      var msg = (err && err.message) ? err.message : 'Update failed.';
+      // The dialog may have been closed while this was running, in which case
+      // a toast is the only place left to say so.
+      if (!card.parentNode) { showToast('Update failed — ' + msg, 5000); return; }
       wrap.classList.add('hidden');
-      card.querySelector('#updButtons').classList.remove('hidden');
+      var btns = card.querySelector('#updButtons');
+      btns.innerHTML = '<button id="updLater2" class="btn btn-secondary" style="flex:1;">Later</button>'
+                     + '<button id="updRetry" class="btn btn-primary" style="flex:1;">Retry</button>';
+      btns.querySelector('#updLater2').onclick = close;
+      btns.querySelector('#updRetry').onclick = startDownload;
+      btns.classList.remove('hidden');
       overlay.onclick = close;
-      if (hint) hint.textContent = (err && err.message) ? err.message : 'Update failed.';
+      if (hint) hint.textContent = msg;
     });
-  };
+  }
 }
 
 // Show native-only drawer items once Capacitor is ready
@@ -11214,6 +11740,11 @@ document.getElementById('checkUpdateBtn').onclick = function() {
 document.addEventListener('deviceready', updateDrawerForPlatform, false);
 setTimeout(updateDrawerForPlatform, 200);
 
+// Every launch, not only the one where the first scan happened to find songs.
+// Whether music survives leaving the app hangs on this, and the exemption can
+// be taken back at any time without the app being told.
+setTimeout(maybeShowBatteryBanner, 4000);
+
 var appEl = document.getElementById('app');
 appEl.addEventListener('dragover', function(e) { e.preventDefault(); });
 appEl.addEventListener('drop', function(e) {
@@ -11231,6 +11762,22 @@ function saveUIState() {
       album: selectedAlbum,
       genre: selectedGenre,
       songFn: currentSong ? currentSong.fn : null,
+      // Enough of the playing song to put the player back on screen without
+      // the library. Coming back to the app, only the localStorage preview is
+      // loaded at first — the first couple of thousand songs — so a song from
+      // deeper in a big library was simply not found, and the mini player
+      // could not appear until IndexedDB had handed over all 15,000. That is
+      // the second of nothing the user sees on every return. A few hundred
+      // bytes here removes the wait entirely.
+      song: currentSong ? {
+        fn: currentSong.fn, title: currentSong.title, artist: currentSong.artist,
+        album: currentSong.album, albumArtist: currentSong.albumArtist || '',
+        dur: currentSong.dur || 0, contentUri: currentSong.contentUri || '',
+        nativePath: currentSong.nativePath || '', albumArtUri: currentSong.albumArtUri || '',
+        genre: currentSong.genre || '', year: currentSong.year || '',
+        track: currentSong.track || 0, feat: currentSong.feat || '',
+        type: currentSong.type || ''
+      } : null,
       queueFns: (queue.length && queue.length <= QUEUE_SAVE_MAX)
         ? queue.map(function(s) { return s.fn; }) : null,
       nowPlaying: showNowPlaying,
@@ -11286,6 +11833,9 @@ function restoreUIState() {
       _restoreSongFn   = state.songFn;
       _restoreSongTime = state.time || 0;
       _restoreQueueFns = state.queueFns || null;
+      // Only trusted when it is the song we are actually looking for, so a
+      // stale snapshot from an older save can never be shown.
+      _restoreSongSnap = (state.song && state.song.fn === state.songFn) ? state.song : null;
       primeRestoredSong();
     }
 
@@ -11332,6 +11882,9 @@ document.addEventListener('visibilitychange', function() {
     _reconcileCurrentSongWithAudio();
     render();
     if (showNowPlaying && currentSong) renderNowPlaying();
+    // Coming back is when a grant would just have been made on the system
+    // screen — and when a revocation would first be worth saying.
+    maybeShowBatteryBanner();
   }
 });
 window.addEventListener('beforeunload', saveUIState);
@@ -11642,7 +12195,9 @@ function nativeAutoScan() {
     if (typeof NativeBridge !== 'undefined' && NativeBridge.requestNotificationPermission) {
       NativeBridge.requestNotificationPermission().catch(function() {});
     }
-    // Show battery optimization banner once — critical for background playback on Samsung
+    // Also checked on every launch and on every return to the app, below —
+    // this call just brings it forward for someone who has only now finished
+    // their first scan.
     setTimeout(maybeShowBatteryBanner, 3000);
   }).catch(function(e) {
     nativeScanning = false;

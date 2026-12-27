@@ -471,7 +471,10 @@ describe('existing art is never replaced silently', () => {
 
   it('every editor tells the menu whether art is already there', () => {
     // Three callers, each passing an options object with hasArt in it.
-    const calls = [...SRC.matchAll(/openCoverArtMenu\((\w+), \{/g)];
+    // The first argument is not always a bare name — the tag editor passes
+    // _songFromEditor(song) so the lookup searches what is in the boxes
+    // rather than the stored tags.
+    const calls = [...SRC.matchAll(/openCoverArtMenu\(([\w.()]+), \{/g)];
     expect(calls.length).toBe(3);
     calls.forEach(m => {
       const opts = SRC.slice(m.index, m.index + 600);

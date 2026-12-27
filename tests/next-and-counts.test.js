@@ -242,9 +242,25 @@ describe('the transport buttons do not blend into each other', () => {
     expect(lit.length).toBeGreaterThan(0);
   });
 
-  it('gives the skip buttons an edge of their own', () => {
-    const m = css.match(/\.np-skip\s*\{[^}]*border:\s*1\.5px solid rgba\(255,255,255,([\d.]+)\)/);
+  it('gives the skip buttons a visible rim of their own', () => {
+    // A teal rim, the same family as the play button's glow: it ties the three
+    // together as one set of controls while keeping them three buttons.
+    const m = bare.match(/\.np-skip\s*\{[^}]*border:\s*1\.5px solid rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/);
     expect(m, 'skip button border rule not found').toBeTruthy();
-    expect(Number(m[1])).toBeGreaterThanOrEqual(0.24);
+    expect(Number(m[4]), 'rim too faint to separate the buttons').toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('keeps the rim while the button is held down', () => {
+    const active = bare.match(/\.np-skip:active\s*\{[^}]*\}/);
+    expect(active, 'no :active rule for the skip buttons').toBeTruthy();
+    expect(active[0], 'the rim disappears on press').toMatch(/border-color/);
+  });
+
+  it('the glyph size is the same in every rule that sets it', () => {
+    // Three separate rules set this, two of them with !important and one of
+    // them after the others, so changing only the first silently does nothing.
+    const sizes = [...bare.matchAll(/\.np-skip[^{]*\{[^}]*?font-size:\s*(\d+)px/g)].map(m => m[1]);
+    expect(sizes.length, 'expected several rules to set it').toBeGreaterThan(1);
+    expect(new Set(sizes).size, 'skip glyph size disagrees between rules: ' + sizes.join(', ')).toBe(1);
   });
 });
