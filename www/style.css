@@ -3801,6 +3801,32 @@ body.cf-ls .app { overflow: visible !important; }
   -webkit-tap-highlight-color: transparent;
   animation: upd-nudge-in 0.3s cubic-bezier(0.2, 1.3, 0.5, 1) both;
 }
+/* The download banner. Same shape as the nudge above, because it is the same
+   conversation continuing — the nudge says an update is there, this one says
+   it is coming down. It has no arrow, since it points at nothing. */
+.upd-dl { cursor: default; }
+.upd-dl::before { display: none; }
+/* The nudge's icon spins once on arrival, which suits a refresh symbol. A
+   download arrow tumbling on its way in just looks broken, and this banner
+   arrives while the user is watching rather than out of nowhere. */
+.upd-dl .upd-nudge-icon { animation: none; }
+.upd-dl-track {
+  display: block;
+  margin-top: 7px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255,255,255,0.12);
+  overflow: hidden;
+}
+.upd-dl-bar {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 2px;
+  background: var(--primary);
+  transition: width 0.25s ease;
+}
+
 /* The point, aimed at the menu button above it. */
 .upd-nudge::before {
   content: '';

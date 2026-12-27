@@ -11435,6 +11435,88 @@ function autoCheckForUpdates() {
   });
 }
 
+/**
+ * The download, shown without taking the screen hostage.
+ *
+ * The update dialog used to own the phone while an APK came down: it said
+ * "Keep this open until it finishes", and tap-to-dismiss was switched off so
+ * you could not leave even by accident. For a 20 MB file on a slow connection
+ * that is a minute of standing still, unable to play the music the app is for.
+ *
+ * Nothing about the download needs the dialog. It runs on a native thread and
+ * finishes on its own whether anything is on screen or not. So the dialog can
+ * be closed and this banner carries the progress instead — the same shape as
+ * the "an update is available" nudge, so it reads as the same conversation
+ * continuing rather than a new thing appearing.
+ */
+var _updDlPct = null;
+
+function _updShowDownloadBanner(pct, bytes, total) {
+  _updDlPct = pct;
+  var n = document.getElementById('updDlBanner');
+  if (!n) {
+    n = document.createElement('div');
+    n.className = 'upd-nudge upd-dl';
+    n.id = 'updDlBanner';
+    n.innerHTML =
+        '<span class="upd-nudge-icon">&#8595;</span>'
+      + '<span class="upd-nudge-text">'
+      +   '<span class="upd-nudge-title" id="updDlTitle">Downloading update\u2026</span>'
+      +   '<span class="upd-nudge-sub" id="updDlSub">Starting\u2026</span>'
+      +   '<span class="upd-dl-track"><span class="upd-dl-bar" id="updDlBar"></span></span>'
+      + '</span>';
+    document.body.appendChild(n);
+  }
+  // Sit under the tabs rather than on top of them. The nudge can overlap them
+  // because it says its piece and goes; this one is up for as long as the
+  // download takes, and hiding the song counts for a minute is not on. Read
+  // off the real element so a larger system font moves it too.
+  var tabs = document.querySelector('.tabs');
+  if (tabs) {
+    var below = Math.round(tabs.getBoundingClientRect().bottom) + 8;
+    if (below > 0) n.style.top = below + 'px';
+  }
+  var bar = document.getElementById('updDlBar');
+  var sub = document.getElementById('updDlSub');
+  if (bar) bar.style.width = pct + '%';
+  if (sub) {
+    sub.textContent = total
+      ? pct + '%  \u00b7  ' + (bytes / 1048576).toFixed(1) + ' of ' + (total / 1048576).toFixed(1) + ' MB'
+      : pct + '%';
+  }
+  // The menu row says it too, for anyone who opens the menu to look.
+  var label = document.getElementById('checkUpdateLabel');
+  if (label) label.textContent = 'Downloading\u2026 ' + pct + '%';
+}
+
+function _updFinishDownloadBanner(message) {
+  _updDlPct = null;
+  var n = document.getElementById('updDlBanner');
+  if (n) {
+    var title = document.getElementById('updDlTitle');
+    var sub = document.getElementById('updDlSub');
+    var bar = document.getElementById('updDlBar');
+    if (title) title.textContent = message || 'Download finished';
+    if (sub) sub.textContent = 'Opening the installer\u2026';
+    if (bar) bar.style.width = '100%';
+    setTimeout(function() { if (n.parentNode) n.remove(); }, 2600);
+  }
+  var label = document.getElementById('checkUpdateLabel');
+  if (label && label.textContent.indexOf('Downloading') === 0) {
+    label.textContent = 'Check for Updates';
+  }
+}
+
+function _updFailDownloadBanner() {
+  _updDlPct = null;
+  var n = document.getElementById('updDlBanner');
+  if (n && n.parentNode) n.remove();
+  var label = document.getElementById('checkUpdateLabel');
+  if (label && label.textContent.indexOf('Downloading') === 0) {
+    label.textContent = 'Check for Updates';
+  }
+}
+
 function _promptUpdate(rel, apk, ahead) {
   var mb = apk.size ? (apk.size / 1048576).toFixed(1) + ' MB' : '';
   // Being several behind is worth saying out loud, so it is clear this one
@@ -11471,11 +11553,21 @@ function _promptUpdate(rel, apk, ahead) {
     + '</div>';
 
   function close() { overlay.remove(); card.remove(); }
+  // Dismiss the dialog without touching the download. Used by the overlay and
+  // by the button that replaces the Download row once one is under way.
+  function hideButKeepDownloading() {
+    close();
+    if (_updDlPct !== null) {
+      showToast('Still downloading — the installer opens when it is ready', 3000);
+    }
+  }
   overlay.onclick = close;
   document.body.appendChild(overlay);
   document.body.appendChild(card);
   card.querySelector('#updLater').onclick = close;
-  card.querySelector('#updNow').onclick = function() {
+  card.querySelector('#updNow').onclick = startDownload;
+
+  function startDownload() {
     var url = apk.browser_download_url;
     var native = typeof NativeBridge !== 'undefined' && NativeBridge.isNative()
               && NativeBridge.downloadAndInstallApk;
@@ -11493,32 +11585,57 @@ function _promptUpdate(rel, apk, ahead) {
     var bar  = card.querySelector('#updProgressBar');
     var text = card.querySelector('#updProgressText');
     var hint = card.querySelector('#updHint');
-    card.querySelector('#updButtons').classList.add('hidden');
+    var buttons = card.querySelector('#updButtons');
+    // "Later" becomes the way out of a download that is already running: the
+    // dialog goes, the download does not. Replacing the row rather than
+    // leaving "Download" there stops anyone starting a second one.
+    buttons.innerHTML = '<button id="updHide" class="btn btn-secondary" style="flex:1;">'
+                      + 'Keep using the app</button>';
+    buttons.querySelector('#updHide').onclick = hideButKeepDownloading;
     wrap.classList.remove('hidden');
-    if (hint) hint.textContent = 'Keep this open until it finishes.';
-    overlay.onclick = null;   // a stray tap must not cancel a download
+    if (hint) hint.textContent = 'You can close this \u2014 it keeps downloading, '
+                               + 'and the installer opens when it is done.';
+    // Closing no longer cancels anything, so a stray tap costs nothing: the
+    // download runs on a native thread and the banner carries the progress.
+    overlay.onclick = hideButKeepDownloading;
 
     NativeBridge.downloadAndInstallApk(url, apk.name || 'MyMusic-update.apk', function(p) {
       var pct = (p && typeof p.percent === 'number') ? p.percent : 0;
+      // The card may be gone — the user is allowed to close it now — so the
+      // banner is the one that always gets told. Writing to a detached node
+      // is harmless, which keeps this free of "is it still open" checks.
       bar.style.width = pct + '%';
       text.textContent = pct + '%  ·  ' + ((p.bytes || 0) / 1048576).toFixed(1)
         + ' of ' + ((p.total || 0) / 1048576).toFixed(1) + ' MB';
+      _updShowDownloadBanner(pct, p.bytes || 0, p.total || 0);
     }).then(function(r) {
       if (r && r.needsPermission) {
         close();
+        _updFailDownloadBanner();
         showToast('Allow My Music to install apps, then press Update again', 6000);
         NativeBridge.openInstallPermissionSettings();
         return;
       }
       text.textContent = 'Downloaded — opening the installer…';
+      _updFinishDownloadBanner('Downloaded v' + (rel.tag_name || '').replace(/^v/, ''));
       setTimeout(close, 1500);
     }).catch(function(err) {
+      _updFailDownloadBanner();
+      var msg = (err && err.message) ? err.message : 'Update failed.';
+      // The dialog may have been closed while this was running, in which case
+      // a toast is the only place left to say so.
+      if (!card.parentNode) { showToast('Update failed — ' + msg, 5000); return; }
       wrap.classList.add('hidden');
-      card.querySelector('#updButtons').classList.remove('hidden');
+      var btns = card.querySelector('#updButtons');
+      btns.innerHTML = '<button id="updLater2" class="btn btn-secondary" style="flex:1;">Later</button>'
+                     + '<button id="updRetry" class="btn btn-primary" style="flex:1;">Retry</button>';
+      btns.querySelector('#updLater2').onclick = close;
+      btns.querySelector('#updRetry').onclick = startDownload;
+      btns.classList.remove('hidden');
       overlay.onclick = close;
-      if (hint) hint.textContent = (err && err.message) ? err.message : 'Update failed.';
+      if (hint) hint.textContent = msg;
     });
-  };
+  }
 }
 
 // Show native-only drawer items once Capacitor is ready
