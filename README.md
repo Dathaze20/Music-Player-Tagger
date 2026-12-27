@@ -24,6 +24,33 @@ Rips from YouTube, Spotify and SoundCloud arrive with half their metadata missin
 - **It keeps itself up to date.** Checks GitHub and installs the new version in-app. No store, no account.
 - **Nothing leaves your phone** except the metadata lookups you ask for.
 
+### In plain words
+
+You already have music on your phone — downloaded, ripped, moved over from an
+old device. This plays it. It never streams, never asks you to sign in, and
+never uploads your files anywhere.
+
+The difference from any other player is what it does about the mess. Music that
+comes from a downloader usually arrives with the artist missing, no year, no
+genre and no cover, so your library is thousands of grey squares you cannot
+browse. My Music looks each record up and fills that in — **including the real
+album cover** — without you leaving the app or touching a file manager.
+
+- **What it costs:** nothing, and there is nothing to buy inside it.
+- **What you need:** an Android phone and your own music files. That is all.
+  Looking up tags needs internet; playing does not.
+- **Where your music goes:** nowhere. Files stay where they are and are never
+  copied or uploaded. The only thing that leaves your phone is a song's
+  artist and title, sent to a free music database when you ask it to look
+  something up.
+- **Do you need a Gemini key?** No. The free music database does most of the
+  work on its own. A key only adds a second opinion when that database has
+  never heard of a record, and it is free to get.
+- **It is not on the Play Store** — you download the file below and install it
+  directly, and the app updates itself from then on.
+
+---
+
 ⭐ **If My Music is useful to you, please star the repo** — it is how other people find it. Want to support development? [Buy me a coffee](https://buymeacoffee.com/dathaze20j).
 
 ---
@@ -41,7 +68,7 @@ A single-track rip of *Street Cinema* with no album artist, no year and no genre
 
 **A player first.** Browse by artist, album, genre or playlist; queue and shuffle; background playback with lock-screen controls; a home-screen widget; a 5-band equalizer; volume boost; a sleep timer; synced lyrics that follow the song; favorites; search; and artwork throughout.
 
-Built as **pure HTML/CSS/JavaScript with zero build tools** for the web layer, wrapped with **Capacitor 8 and a hand-written native Java plugin** (~2,900 lines) for Android. 528 unit tests, lint and a signed build run on every push.
+Built as **pure HTML/CSS/JavaScript with zero build tools** for the web layer, wrapped with **Capacitor 8 and a hand-written native Java plugin** (~2,900 lines) for Android. 662 unit tests, lint and a signed build run on every push.
 
 **How it was built:** the problem, the hardest engineering, the decisions behind it and what is still unfinished are written up in the [case study](CASE_STUDY.md).
 
@@ -366,7 +393,7 @@ npm test     # vitest — filename/LRC parsing, time formatting, HTML escaping, 
 npm run lint # eslint over the shipped app in www/
 ```
 
-**528 tests across 17 files**, and both run in CI on every push alongside a signed build.
+**662 tests across 25 files**, and both run in CI on every push alongside a signed build.
 
 Six of the tests pin a security fix: a song's own tags could once run code inside the app. A failed cover fell back to a coloured placeholder built by writing the song's title into JavaScript inside the markup — apostrophes were escaped, backslashes were not, so the right pair of characters in a title stopped being text and started being instructions, with access to the app's data including the saved API key. Files downloaded from anywhere can be tagged with anything. There is no JavaScript in that markup any more, so the class of problem is gone rather than patched; restoring the old version fails four of the six tests.
 
@@ -377,7 +404,7 @@ Six of the tests pin a security fix: a song's own tags could once run code insid
 - **SD card tag writing** is implemented natively but no UI triggers the permission request, so it cannot currently be used.
 - **Damaged audio files** cannot be played. The WebView uses Chromium's decoders, which reject some truncated or malformed downloads. The app reports the reason and the file's extension, including the file size when a download is incomplete, so a broken file is easy to tell apart from an unsupported format. A file that fails is retried by its real path first — see the architecture note on Content-Type above — so only files Chromium genuinely cannot decode reach this state.
 - **Crossfade and the equalizer** rely on the Web Audio API and are unavailable on files the WebView cannot decode.
-- **Automated tests cover the pure helper functions only** — filename, LRC and time parsing, plus album grouping and artist-page navigation, which are lifted out of `app.js` by name since it has no exports. Playback, scanning, and the native layer are verified by hand on a device.
+- **Automated tests cover logic, not the device.** Filename, LRC and time parsing, album grouping, artist-page navigation, and — since the playback bugs of v1.9.36–38 — queue position, the gapless preload, shuffle, the back-trail and session restore. They are lifted out of `app.js` by name, since it has no exports, and driven in a real browser where behaviour rather than wording is the point. Scanning, tag writing and the native layer are still verified by hand on a device, and so is anything whose cause is the phone's own storage speed.
 - **AI Fill cannot always find a year.** A release missing from MusicBrainz, or one whose title is too short or generic to search on, may come back with a genre but no year. The app leaves the field empty and says "no year found" rather than estimating, since a confident wrong year is worse than a blank one — type it in yourself in that case.
 - **A tag write deferred while a song is playing is lost if the app closes first.** The change is still saved in the app and the library stays correct; only the tag inside the file waits for the next edit. The pending queue is deliberately in memory rather than persisted.
 - **Music can still stop when Android reclaims memory.** Audio plays through an `<audio>` element inside the WebView, so the playback service owns the MediaSession and the notification but not the sound itself. When Android destroys the WebView — which it will, under memory pressure, when another app opens a camera or a video — the audio goes with it, and the lock-screen controls are left pointing at a player that no longer exists. Keeping the battery exemption alive makes it far less frequent and the player now repaints instantly on return, but neither is a cure. The cure is moving playback to ExoPlayer in the foreground service, which also means rebuilding the equaliser, volume boost and crossfade on Android's own audio effects rather than Web Audio. Not yet done.
