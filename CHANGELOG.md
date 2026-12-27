@@ -7,6 +7,56 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.36
+
+- **You can open the album of a song you searched for.** Picking "Go to album"
+  on a search result did nothing at all: the album was selected, but the search
+  screen never closed, so you stayed looking at the results. Tapping the album
+  picture worked, which is why it felt random. All five ways of jumping to an
+  album or artist now share one piece of code, so they cannot drift apart.
+- **Searching part of a name finds the albums too.** Searching "pac" listed
+  2Pac and his songs but not one of his albums, because "pac" is not the start
+  of a word in "2Pac". Albums by an artist the search is already showing now
+  come up. Album titles are still matched strictly, so searching "Nas" will not
+  turn up a record that merely has those letters buried inside it.
+- **Freshly downloaded music can reach its album and artist.** A download with
+  no album tag shows the artist's name under "Playing From", and that line had
+  no tap at all — so nothing happened until you tagged the record by hand.
+  Whatever that line shows is now what tapping it opens. An album with no name
+  also showed a blank page; it says "No album" now.
+- **Albums stop borrowing the wrong cover.** Android gives each file a shared
+  address for its artwork, and the app took whichever song it happened to look
+  at first. One odd file in a 28-track album could put a completely different
+  record's cover on the whole thing, and on the artist's circle too. It now
+  goes with whatever most of the album's files agree on.
+- **AI Fill searches what you typed.** It was looking up the tags as they were
+  when you opened the editor, so correcting a misspelt album and pressing the
+  button searched the misspelling again — which is why it seemed stubborn when
+  you knew the name was right. "Find cover art" had the same fault. Also, when
+  the lookup found nothing it said "Already complete", which was not true and
+  sent people hunting for a fault in their own tags; it now tells you it found
+  nothing, and says if the AI half never ran because no key is set.
+- **The player comes back instantly when you return to the app.** Only part of
+  a big library loads at first, so if the song you were playing sat deeper in
+  than that, there was nothing to show and the player waited for all 15,000
+  songs. It needed one song and was waiting on all of them. It now paints
+  straight away and the real song slots in behind it.
+- **The app keeps asking to be allowed to play in the background.** The setting
+  that stops Android pausing your music was asked about once in a lifetime —
+  and pressing "Fix it" silenced the question even if you then backed out
+  without granting it. Phones take that permission back on their own, and the
+  app went quiet about it forever. It now checks every time you open the app,
+  and a dismissal lasts two weeks rather than always.
+- **Updates download in the background.** The update used to hold the screen
+  and tell you to keep it open. You can close it now and carry on listening; a
+  small bar keeps you posted and the installer opens when it is ready.
+- **Menu tidy-up.** "Tap to edit name" goes once you have set a name or photo.
+  New **Rate This App** and **Share This App** — Share gives you a QR code
+  somebody can scan to install it, no account needed. Clear Library is red, and
+  its warning now says the truth: your music files are safe, but the tags you
+  fixed, covers you added, play counts, favourites and playlists are not. The
+  version number at the bottom is readable.
+
 ## v1.9.35
 
 - **Next is quick again.** The app gets the next song ready in the background
