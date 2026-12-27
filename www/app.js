@@ -10622,7 +10622,7 @@ function _sheetHeader(title, note) {
 function showRateSheet() {
   toggleDrawer(false);
   openBottomSheet(
-    _sheetHeader('Rate My Music',
+    _sheetHeader('Rate This App',
       'A star is this app\u2019s version of a like \u2014 it is how people find it. ' +
       'It needs a free GitHub account, which takes about a minute.'),
     [
@@ -10646,12 +10646,16 @@ function showShareAppSheet() {
   toggleDrawer(false);
   var url = 'https://github.com/' + GITHUB_REPO + '/releases/latest';
   openBottomSheet(
-    _sheetHeader('Share My Music', 'Anyone can install it from this link \u2014 no account needed.'),
+    _sheetHeader('Share This App',
+      'Send somebody My Music itself \u2014 not your songs. They can install it '
+      + 'straight from this, with no account.'),
     [
+      // The QR is first because the common case is somebody standing in front
+      // of you: they point a camera at the screen and the download starts.
+      { icon: '&#9638;',   label: 'Show a QR code to scan',
+        action: function() { showAppQrModal(url); } },
       { icon: '&#128279;', label: 'Copy the download link',
         action: function() { _copyText(url); } },
-      { icon: '&#9638;',   label: 'Show a QR code',
-        action: function() { showAppQrModal(url); } },
       { icon: '&#127758;', label: 'Open the download page',
         action: function() { _openLink(url); } },
     ]);
@@ -10667,7 +10671,7 @@ function showAppQrModal(url) {
 
   var title = document.createElement('div');
   title.style.cssText = 'font-weight:700;font-size:16px;text-align:center;';
-  title.textContent = 'My Music';
+  title.textContent = 'Install My Music';
   card.appendChild(title);
 
   var qrWrap = document.createElement('div');
@@ -10677,7 +10681,7 @@ function showAppQrModal(url) {
 
   var hint = document.createElement('div');
   hint.style.cssText = 'font-size:12px;color:var(--text-faint);text-align:center;line-height:1.5;';
-  hint.textContent = 'Point a camera at this to install the app.';
+  hint.textContent = 'Point a phone camera at this to download the app.\nNo Wi-Fi sharing or account needed.';
   card.appendChild(hint);
 
   var closeBtn = document.createElement('button');

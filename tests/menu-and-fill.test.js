@@ -91,6 +91,23 @@ describe('the menu', () => {
     expect(profile).toMatch(/classList\.toggle\('hidden', !!\(_profileName \|\| _profilePhoto\)\)/);
   });
 
+  it('names the app, not the user\u2019s songs', () => {
+    // "Share My Music" read as sharing your own songs — which is a real and
+    // separate feature, with its own QR. Both items say "This App" now.
+    expect(html).toContain('Rate This App');
+    expect(html).toContain('Share This App');
+    expect(html).not.toContain('Share My Music');
+    expect(html).not.toContain('Rate My Music');
+  });
+
+  it('leads the share sheet with the QR, for somebody standing next to you', () => {
+    const sheet = block('showShareAppSheet');
+    const qrAt = sheet.indexOf('QR code');
+    const linkAt = sheet.indexOf('Copy the download link');
+    expect(qrAt).toBeGreaterThan(-1);
+    expect(qrAt).toBeLessThan(linkAt);
+  });
+
   it('has a way to rate and a way to share', () => {
     expect(html).toContain('id="rateAppBtn"');
     expect(html).toContain('id="shareAppBtn"');
@@ -108,7 +125,7 @@ describe('the menu', () => {
   it('shares a link that needs no account', () => {
     const sheet = block('showShareAppSheet');
     expect(sheet).toMatch(/releases\/latest/);
-    expect(sheet).toMatch(/no account needed/);
+    expect(sheet).toMatch(/no account/);
   });
 
   it('the app QR starts no Wi-Fi server, unlike the song QR', () => {
