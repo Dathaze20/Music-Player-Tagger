@@ -807,6 +807,28 @@ function applyLyricsToNPPanel(song) {
 
 // ─── Gapless Preload ───
 
+/**
+ * Where the given song sits in the queue.
+ *
+ * Matching on id alone was not enough once the player could come back before
+ * the library had loaded. The stand-in built from saved state carries a fresh
+ * id that matches nothing, so every one of these lookups returned -1 — and
+ * peekNextSong returning null means NO GAPLESS PRELOAD. Next then had to open
+ * the file from scratch, which is the second of silence you could feel, and
+ * it happened on every return from another app.
+ *
+ * The filename is the one thing that survives a reload and names the same
+ * file, so it is the fallback. Ids are per-load and the only reason they are
+ * tried first is that comparing them is cheaper and they are unique.
+ */
+function _queueIndexOf(song) {
+  if (!song || !queue.length) return -1;
+  for (var i = 0; i < queue.length; i++) if (queue[i].id === song.id) return i;
+  if (!song.fn) return -1;
+  for (var j = 0; j < queue.length; j++) if (queue[j].fn === song.fn) return j;
+  return -1;
+}
+
 // Whatever `queue[idx + 1]` is — shuffle included.
 //
 // This used to bail out whenever shuffle was on, which dated from a shuffle
@@ -822,7 +844,7 @@ function applyLyricsToNPPanel(song) {
 // than it used to be".
 function peekNextSong() {
   if (!currentSong || queue.length === 0 || repeatMode === 'one') return null;
-  var idx = queue.findIndex(function(s) { return s.id === currentSong.id; });
+  var idx = _queueIndexOf(currentSong);
   if (idx < 0 || idx >= queue.length - 1) return null;
   return queue[idx + 1];
 }
@@ -1441,7 +1463,7 @@ function deleteSongsFromDevice(songsToDelete) {
     var wasPlaying = currentSong && ids.has(currentSong.id);
     var advanceTo = null;
     if (wasPlaying) {
-      var qi = queue.findIndex(function(s) { return s.id === currentSong.id; });
+      var qi = _queueIndexOf(currentSong);
       for (var i = qi + 1; i < queue.length; i++) {
         if (!ids.has(queue[i].id)) { advanceTo = queue[i]; break; }
       }
@@ -5251,7 +5273,7 @@ function renderNowPlaying() {
     isShuffled = !isShuffled;
     if (isShuffled && queue.length > 1) {
       // Reshuffle remaining unplayed songs (Fisher-Yates), keep current song in place
-      var curIdx = queue.findIndex(function(s) { return s.id === currentSong.id; });
+      var curIdx = _queueIndexOf(currentSong);
       var played = queue.slice(0, curIdx + 1);
       var remaining = queue.slice(curIdx + 1);
       for (var i = remaining.length - 1; i > 0; i--) {
@@ -6599,7 +6621,7 @@ function openBottomSheet(headerHTML, items) {
 function playNext(songList) {
   if (!songList || !songList.length) return;
   if (!currentSong || !queue.length) { playSong(songList[0], songList); return; }
-  var idx = queue.findIndex(function(s) { return s.id === currentSong.id; });
+  var idx = _queueIndexOf(currentSong);
   if (idx === -1) { queue = queue.concat(songList); }
   else { queue.splice.apply(queue, [idx + 1, 0].concat(songList)); }
   showToast('Playing next: ' + songList.length + ' song' + (songList.length !== 1 ? 's' : ''));
@@ -7199,7 +7221,7 @@ function playSong(song, songList) {
   // If shuffle is active and we just loaded a new unshuffled list, reshuffle everything
   // after the selected song so the shuffle indicator stays honest.
   if (isShuffled && queue.length > 1) {
-    var _ci = queue.findIndex(function(s) { return s.id === song.id; });
+    var _ci = _queueIndexOf(song);
     var _remaining = queue.slice(_ci + 1);
     for (var _i = _remaining.length - 1; _i > 0; _i--) {
       var _j = Math.floor(Math.random() * (_i + 1));
@@ -7288,7 +7310,7 @@ function handleNext() {
     audio.play().catch(function(err) { _playRejected(err); });
     return;
   }
-  var idx = queue.findIndex(function(s) { return s.id === currentSong.id; });
+  var idx = _queueIndexOf(currentSong);
   var nextIdx = idx >= queue.length - 1 ? 0 : idx + 1;
   if (idx >= queue.length - 1 && repeatMode === 'off') { isPlaying = false; render(); return; }
   var song = queue[nextIdx];
@@ -7352,7 +7374,7 @@ function handlePrev() {
     if (prevSong) { playSong(prevSong, queue); return; }
   }
   // Fallback when history is empty: go to previous index in queue
-  var idx = queue.findIndex(function(s) { return s.id === currentSong.id; });
+  var idx = _queueIndexOf(currentSong);
   playSong(queue[idx <= 0 ? queue.length - 1 : idx - 1], queue);
 }
 
@@ -7723,6 +7745,11 @@ function primeRestoredSong() {
       currentTime = _restoreSongTime;
       duration    = prov.dur || 0;
       ensureSongUrl(prov);
+      // Without a queue there is no next song to get ready, and Next has to
+      // open the file from scratch — the delay this whole stand-in exists to
+      // avoid. _queueIndexOf finds the stand-in by filename, so a queue built
+      // from what IS loaded works even though the stand-in is not in it.
+      ensureQueue();
       updateMiniPlayer();
     }
     return;
@@ -7737,6 +7764,9 @@ function primeRestoredSong() {
   currentTime = (standIn && (isPlaying || audio.src)) ? liveTime : _restoreSongTime;
   duration    = match.dur || duration || 0;
   if (!queue.length) queue = rebuildQueue(_restoreQueueFns, match);
+  // The stand-in had no place in the queue, so nothing was ever got ready
+  // behind it. Now that the real song is in, arm it.
+  if (standIn) maybePreloadNext();
   // Never disturb playback that has already started.
   if (isPlaying || audio.src) { _restoreSongFn = null; return; }
   // Rebuilt from the song's own content URI when the reload blanked it, so the
@@ -9849,7 +9879,7 @@ function openQueuePanel() {
   oldList.parentNode.replaceChild(listEl, oldList);
   if (!queue || !queue.length) { showToast('Queue is empty'); return; }
 
-  var curIdx = currentSong ? queue.findIndex(function(s) { return s.id === currentSong.id; }) : -1;
+  var curIdx = currentSong ? _queueIndexOf(currentSong) : -1;
 
   function renderQueueRows() {
     var rows = [];
@@ -9878,7 +9908,7 @@ function openQueuePanel() {
         var removeIdx = parseInt(btn.dataset.removeIdx);
         if (!isNaN(removeIdx) && removeIdx !== curIdx) {
           queue.splice(removeIdx, 1);
-          curIdx = currentSong ? queue.findIndex(function(s) { return s.id === currentSong.id; }) : -1;
+          curIdx = currentSong ? _queueIndexOf(currentSong) : -1;
           renderQueueRows();
         }
       };
@@ -9936,7 +9966,7 @@ function openQueuePanel() {
       var moved = queue.splice(_dragIdx, 1)[0];
       var insertAt = _lastOverIdx > _dragIdx ? _lastOverIdx - 1 : _lastOverIdx;
       queue.splice(insertAt, 0, moved);
-      curIdx = currentSong ? queue.findIndex(function(s) { return s.id === currentSong.id; }) : -1;
+      curIdx = currentSong ? _queueIndexOf(currentSong) : -1;
       renderQueueRows();
     } else if (_dragEl) {
       _dragEl.classList.remove('dragging');
