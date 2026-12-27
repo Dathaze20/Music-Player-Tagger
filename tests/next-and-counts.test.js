@@ -46,6 +46,7 @@ describe('the next song is ready before you ask for it', () => {
       let currentSong = null, queue = [], isShuffled = ${shuffled}, repeatMode = '${repeat}';
       let preloadedUrl = '', preloadedSong = null;
       const audioPreload = { src: '', loads: 0, load() { this.loads++; } };
+      ${block('_queueIndexOf')}
       ${block('peekNextSong')}
       ${block('maybePreloadNext')}
       const q = [];
@@ -262,5 +263,75 @@ describe('the transport buttons do not blend into each other', () => {
     const sizes = [...bare.matchAll(/\.np-skip[^{]*\{[^}]*?font-size:\s*(\d+)px/g)].map(m => m[1]);
     expect(sizes.length, 'expected several rules to set it').toBeGreaterThan(1);
     expect(new Set(sizes).size, 'skip glyph size disagrees between rules: ' + sizes.join(', ')).toBe(1);
+  });
+});
+
+// The stand-in player added in v1.9.36 silently disabled the gapless preload.
+//
+// It paints the player from saved state before the library has loaded, so it
+// carries a fresh id that matches nothing in the queue. Every queue-position
+// lookup was `queue.findIndex(s => s.id === currentSong.id)`, so all of them
+// returned -1 — and peekNextSong returning null means nothing is got ready
+// behind the current track. Next then had to open the file cold: the second
+// of silence, on every return from another app.
+describe('the stand-in player does not disable the preload', () => {
+  function scope(extra) {
+    return new Function(`
+      let currentSong = null, queue = [], isShuffled = false, repeatMode = 'all';
+      let preloadedUrl = '', preloadedSong = null;
+      const audioPreload = { src: '', loads: 0, load() { this.loads++; } };
+      ${block('_queueIndexOf')}
+      ${block('peekNextSong')}
+      ${block('maybePreloadNext')}
+      const q = [];
+      for (let i = 0; i < 600; i++) q.push({ id: 'real' + i, fn: 's' + i + '.mp3', url: 'u' + i });
+      queue = q;
+      ${extra}
+    `)();
+  }
+
+  it('finds a stand-in by its filename, so Next is still ready', () => {
+    const r = scope(`
+      currentSong = { id: 'fresh-id-matching-nothing', fn: 's10.mp3', url: 'u10', _provisional: true };
+      maybePreloadNext();
+      return { idx: _queueIndexOf(currentSong), peeked: peekNextSong(), loads: audioPreload.loads };
+    `);
+    expect(r.idx, 'the stand-in could not be placed in the queue').toBe(10);
+    expect(r.peeked && r.peeked.id).toBe('real11');
+    expect(r.loads, 'nothing was got ready behind the stand-in').toBe(1);
+  });
+
+  it('still prefers the id, so a reused filename cannot mislead it', () => {
+    // Two files can share a name across folders; the id is exact and wins.
+    const r = scope(`
+      queue[500] = { id: 'real500', fn: 's10.mp3', url: 'u500' };
+      currentSong = { id: 'real500', fn: 's10.mp3' };
+      return _queueIndexOf(currentSong);
+    `);
+    expect(r).toBe(500);
+  });
+
+  it('reports -1 rather than guessing when the song is absent', () => {
+    const r = scope(`
+      currentSong = { id: 'nope', fn: 'not-in-the-queue.mp3' };
+      return { idx: _queueIndexOf(currentSong), peeked: peekNextSong() };
+    `);
+    expect(r.idx).toBe(-1);
+    expect(r.peeked).toBe(null);
+  });
+
+  it('arms the preload once the real song replaces the stand-in', () => {
+    const prime = block('primeRestoredSong');
+    expect(prime).toMatch(/if \(standIn\) maybePreloadNext\(\);/);
+  });
+
+  it('gives the stand-in a queue to have a next song at all', () => {
+    const prime = block('primeRestoredSong');
+    const provisional = prime.slice(prime.indexOf('_provisional = true'));
+    expect(provisional.slice(0, 600)).toMatch(/ensureQueue\(\)/);
+  });
+
+  it('leaves no id-only queue lookups behind', () => {
+    expect(app).not.toMatch(/queue\.findIndex\(function\(s\) \{ return s\.id ===/);
   });
 });
