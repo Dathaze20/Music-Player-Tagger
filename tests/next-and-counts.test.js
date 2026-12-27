@@ -111,7 +111,10 @@ describe('a handoff counts as a play, and Previous can find its way back', () =>
     handleNext.indexOf('} else {'));
 
   it('pushes the outgoing song onto the history', () => {
-    expect(arm).toMatch(/_playHistory\.push\(currentSong\.id\)/);
+    // By filename now, not id. genId() hands out fresh ids on every load, so a
+    // trail of ids said nothing after a restart — and this app gets restarted
+    // constantly. The filename is the same string every time.
+    expect(arm).toMatch(/_playHistory\.push\(currentSong\.fn\)/);
   });
 
   it('keeps the history bounded, as playSong does', () => {

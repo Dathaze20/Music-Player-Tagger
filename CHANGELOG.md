@@ -7,6 +7,52 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.38
+
+- **Going back through songs works again after the app reopens.** Back keeps a
+  trail of what you played, so skipping past something you wanted is a couple
+  of presses to recover. But the trail was kept using internal numbers the app
+  makes up fresh every time it starts, so the moment Android reloaded the app —
+  which is often — the trail meant nothing and Back fell through to whatever
+  happened to sit next in the list. It is kept by filename now, and saved, so
+  it still works when you come back.
+- **Shuffle stops serving up the same recent songs after you reopen the app.**
+  Shuffling the Songs tab builds a running order of your whole library, and
+  that order was only saved when it was under 600 songs — so yours, at 15,000,
+  was thrown away every single time. The app then fell back to the library in
+  the order songs were added, so Next played whatever was added around the
+  current song, which is why the same recent tracks kept coming round. The
+  shuffled order is now stored properly and picked back up where you left it.
+  It was always a true random shuffle of everything; it just was not surviving.
+- **The menu row for an update is easy to spot.** It was a small dot. The row
+  is now tinted, the text takes the app's colour and the dot breathes.
+- **No more scrolling to find the Download button.** The update box scrolled as
+  one piece, so a release with a few lines of notes pushed Download off the
+  bottom and the first thing you had to do was go looking for it. Only the
+  notes scroll now; the buttons stay put.
+
+- **Flicking through songs is quick now, not just the first press.** The app
+  gets the next song ready behind the one playing, which is what makes Next
+  instant — but after a handoff nothing got the following song ready until the
+  new track had been playing for four seconds. Moving quickly never reaches
+  four seconds, so the first press was instant and every one after it opened a
+  file from scratch. Measured over twelve quick presses: one was instant
+  before, all twelve are now.
+- **"Play" plays an album in order again.** Every Shuffle button switched
+  shuffle on and nothing ever switched it off, and it was remembered between
+  sessions — so one tap of the shuffle button, or of the shuffle button on the
+  Songs tab, left it on for good. Playing an album then gave you track 1 and a
+  scramble, with no way to connect that to a button you pressed days earlier.
+  Pressing Play now says the order you want, so it turns shuffle off. The
+  shuffle button is untouched; that is still how you ask for it.
+- **Tapping a song as the app opens no longer jumps to a different one.** The
+  app puts last session's song back when the library finishes loading, and it
+  was doing that even if you had already picked something in the meantime. The
+  song you picked kept playing but the player showed the other one, so Next
+  and the mini player were all working from the wrong song — which is why only
+  picking another song put it right. Your choice now wins and the restore
+  stands down.
+
 ## v1.9.37
 
 - **Next should be quick again straight after switching back to the app.**

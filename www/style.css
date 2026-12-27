@@ -3083,16 +3083,41 @@ body.np-open .alpha-strip { display: none !important; }
 }
 /* A dot on the drawer's update row once one is known, so dismissing the strip
    does not make the news disappear with it. */
+/* An update waiting is the one row in the menu worth noticing on sight. A
+   lone 8px dot was easy to walk straight past, so the whole row now carries
+   it: tinted, with a lit edge, the label in the accent colour, and a dot that
+   breathes rather than sits there. */
 .drawer-item.has-update > .icon { color: var(--primary); }
+.drawer-item.has-update {
+  background: linear-gradient(90deg,
+              rgba(0, 191, 165, 0.16) 0%,
+              rgba(0, 191, 165, 0.06) 55%,
+              transparent 100%);
+  box-shadow: inset 2px 0 0 var(--primary);
+  font-weight: 600;
+  color: var(--primary);
+}
 .drawer-item.has-update::after {
   content: '';
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--primary);
-  box-shadow: 0 0 6px var(--primary);
   margin-left: auto;
   flex-shrink: 0;
+  animation: upd-row-pulse 2s ease-in-out infinite;
+}
+@keyframes upd-row-pulse {
+  0%, 100% { box-shadow: 0 0 5px var(--primary); opacity: 0.85; }
+  50%      { box-shadow: 0 0 13px var(--primary), 0 0 22px rgba(0, 191, 165, 0.55);
+             opacity: 1; }
+}
+/* Someone who has asked for less movement gets the colour, not the pulse. */
+@media (prefers-reduced-motion: reduce) {
+  .drawer-item.has-update::after {
+    animation: none;
+    box-shadow: 0 0 10px var(--primary);
+  }
 }
 
 .eq-bands-v {
