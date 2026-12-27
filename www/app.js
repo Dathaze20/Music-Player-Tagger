@@ -4482,8 +4482,13 @@ function renderAlbumDetail(el) {
     if (albumSongs[_ai].art && albumSongs[_ai].art.startsWith('data:')) { customAlbumArt = albumSongs[_ai].art; break; }
   }
 
-  var heroGrad = (function(){ var g = getGrad(selectedAlbum.name); return 'linear-gradient(135deg,' + g[0] + ',' + g[1] + ')'; })();
-  var heroInit = selectedAlbum.name.split(' ').map(function(w){return w[0]||'';}).join('').substring(0,2).toUpperCase();
+  // A download with no album tag groups under an empty name, which used to
+  // print a blank heading over a blank cover — the page looked broken rather
+  // than untagged. The GROUPING still keys on the real (empty) name; only what
+  // is shown changes, so nothing here moves a song into a different record.
+  var heroName = selectedAlbum.name || 'No album';
+  var heroGrad = (function(){ var g = getGrad(heroName); return 'linear-gradient(135deg,' + g[0] + ',' + g[1] + ')'; })();
+  var heroInit = heroName.split(' ').map(function(w){return w[0]||'';}).join('').substring(0,2).toUpperCase();
 
   var html = '<div class="detail-header">'
     + '<div style="position:relative;width:200px;height:200px;border-radius:16px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,0.5);flex-shrink:0;">'
@@ -4492,7 +4497,7 @@ function renderAlbumDetail(el) {
         ? '<img src="' + customAlbumArt + '" style="position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;">'
         : albumArtUri ? '<div class="art-lazy" data-lazy-uri="' + escHtml(albumArtUri) + '" data-fill="1" style="position:absolute;top:0;left:0;right:0;bottom:0;"></div>' : '')
     + '</div>'
-    + '<div class="detail-title">' + escHtml(selectedAlbum.name) + '</div>'
+    + '<div class="detail-title">' + escHtml(heroName) + '</div>'
     + '<div class="detail-artist">' + escHtml(selectedAlbum.artist) + '</div>'
     + '<div class="detail-info">';
   if (first.type) html += '<span class="detail-type ' + typeClass + '">' + first.type + '</span>';
@@ -5219,17 +5224,29 @@ function renderNowPlaying() {
   var npAlbumBtnEl = document.getElementById('npAlbumBtn');
   if (npAlbumBtnEl && currentSong) {
     var _tapAlbum  = (currentSong.album && currentSong.album !== 'Unknown Album') ? currentSong.album : null;
-    if (_tapAlbum) {
+    // A freshly downloaded file often has no album tag, and the line above
+    // then shows the ARTIST instead — see the header markup. It used to get no
+    // click handler at all in that case, so the one thing on screen under
+    // "Playing From" was dead: you played a download, reached for the name
+    // above it, and nothing happened until you tagged the record by hand.
+    // Whatever the line is showing is now what tapping it opens.
+    var _tapArtistFallback = !_tapAlbum ? (currentSong.artist || '') : '';
+    if (_tapAlbum || _tapArtistFallback) {
       npAlbumBtnEl.onclick = function() {
         showNowPlaying = false;
         var npEl = document.getElementById('nowPlaying');
         if (npEl) npEl.classList.add('hidden');
         _npSeekEl = null; _npFillEl = null; _npTime0El = null;
-        var _tapArtist = getBestAlbumArtistKey(_tapAlbum, currentSong);
-        selectedAlbum  = { name: _tapAlbum, artist: _tapArtist };
-        selectedArtist = null;
         _prevTab = currentTab; // remember which tab to return to on back
-        currentTab = 'albums';
+        if (_tapAlbum) {
+          selectedAlbum  = { name: _tapAlbum, artist: getBestAlbumArtistKey(_tapAlbum, currentSong) };
+          selectedArtist = null;
+          currentTab = 'albums';
+        } else {
+          selectedAlbum  = null;
+          selectedArtist = _tapArtistFallback;
+          currentTab = 'artists';
+        }
         updateMiniPlayer();
         render();
       };

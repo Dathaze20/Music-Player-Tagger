@@ -188,3 +188,49 @@ describe('leaving a search actually leaves it', () => {
     expect(hides.length, 'more than one place closes the search bar by hand').toBeLessThanOrEqual(2);
   });
 });
+
+// A download with no album tag — the common case with a Spotify ripper, which
+// tags some files and leaves others bare. The song plays, but the line under
+// "Playing From" showed the ARTIST (there being no album to show) and carried
+// no click handler at all, so the one thing on screen there was dead until the
+// record was tagged by hand. And "Go to album" on such a song opened a page
+// with a blank heading over a blank cover, which read as broken rather than
+// untagged.
+describe('a download with no album tag', () => {
+  const np = block('renderNowPlaying');
+
+  it('still makes the Playing From line tappable', () => {
+    // The guard used to be `if (_tapAlbum)`, which skipped the handler outright.
+    expect(np).toMatch(/_tapArtistFallback/);
+    expect(np).toMatch(/if \(_tapAlbum \|\| _tapArtistFallback\)/);
+  });
+
+  it('sends it to the artist, which is the name the line is showing', () => {
+    const handler = np.slice(np.indexOf('_tapArtistFallback'));
+    expect(handler).toMatch(/selectedArtist = _tapArtistFallback/);
+    expect(handler).toMatch(/currentTab = 'artists'/);
+  });
+
+  it('still sends a properly tagged song to its album', () => {
+    const handler = np.slice(np.indexOf('_tapArtistFallback'));
+    expect(handler).toMatch(/selectedAlbum\s+= \{ name: _tapAlbum/);
+    expect(handler).toMatch(/currentTab = 'albums'/);
+  });
+
+  it('shows a readable heading instead of a blank one', () => {
+    const detail = app.slice(app.indexOf('var heroName'), app.indexOf('var heroName') + 1800);
+    expect(detail).toMatch(/selectedAlbum\.name \|\| 'No album'/);
+    expect(detail, 'the heading should print heroName, not the raw empty name')
+      .toMatch(/detail-title">' \+ escHtml\(heroName\)/);
+  });
+
+  it('does not change how songs are grouped into albums', () => {
+    // Only the display falls back. getAlbumSongs and the album key must still
+    // see the real (empty) name, or a song would move to a different record.
+    const at = app.indexOf('var heroName');
+    const detail = app.slice(at - 4000, at);
+    expect(detail).toMatch(/getAlbumSongs\(selectedAlbum\.name, selectedAlbum\.artist\)/);
+    // heroName must not leak into the lookup or the key.
+    expect(detail).not.toMatch(/heroName/);
+  });
+});
