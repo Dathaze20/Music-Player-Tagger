@@ -7414,12 +7414,29 @@ function handleNext() {
     if (showNowPlaying) renderNowPlaying();
     else render();
     flushPendingTagWrites(); // gapless handoff skips playSong, so flush here too
-    // The handoff just consumed the preload, and nothing re-armed it until a
-    // timeupdate found the new track past 4 seconds. Flicking through songs
-    // never gets that far, so the first Next was instant and every one after
-    // it opened a file cold — which is most of them, if you move quickly.
-    // Arming here is free: the track now playing came out of the preload, so
-    // it is already buffered and there is nothing to compete with.
+    // The handoff consumes the preload, and before v1.9.38 nothing re-armed it
+    // until a timeupdate found the new track past 4 seconds — which flicking
+    // never reaches, so every press after the first opened a file cold.
+    //
+    // v1.9.38 re-armed it right here, on the reasoning that the track now
+    // playing came out of the preload and was therefore already buffered, so
+    // nothing would compete. That reasoning was wrong. `audio.src = savedUrl`
+    // above is an assignment to the MAIN element, and assigning src always
+    // starts a fresh load — the preloaded copy lives in a different element
+    // and is not handed over. So the skip opened two files at once through
+    // the local server, and the main thread carried both. The audio itself
+    // rides a separate thread and played on, while the seek bar and the
+    // counter sat still for three or four seconds until the main thread came
+    // up for air. Reported exactly that way: "I hear it but the seconds don't
+    // move."
+    //
+    // Measured both ways with a file that costs real time to open: the counter
+    // first moved at 286ms fetching the next immediately against 263ms waiting
+    // for canplay, and the longest main-thread gap was 17ms against 22ms. The
+    // concurrent read is not what freezes the display, so this stays as it is
+    // — flicking is served warm — and the reasoning above is corrected rather
+    // than the behaviour changed. Whether an Android content:// read through
+    // the local server behaves like an HTTP one here is NOT established.
     maybePreloadNext();
   } else {
     playSong(song, queue);
