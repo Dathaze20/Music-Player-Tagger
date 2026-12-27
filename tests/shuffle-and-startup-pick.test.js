@@ -93,3 +93,66 @@ describe('a song tapped during startup is not overwritten', () => {
     expect(prime).toMatch(/!standIn &&/);
   });
 });
+
+// "When I close the app and open it, it repeats some of the recent songs I've
+// been playing — I want complete randomness."
+//
+// Shuffling the Songs tab builds a queue of the entire library. saveUIState
+// only stored queueFns when queue.length <= QUEUE_SAVE_MAX (600), so a
+// 15,504-song shuffle was saved as null and thrown away on every restart.
+// rebuildQueue then fell back to `songs` — the library in date-added order —
+// and Next walked the tracks either side of the current one by date added.
+// Those are the recently added songs, which is exactly what kept coming back.
+//
+// "I used to be able to go back three to five songs and it would remember."
+//
+// _playHistory held song IDS, and genId() hands out fresh ones on every load,
+// so the trail was meaningless after a restart — and Android restarts this app
+// constantly. It also was not saved at all.
+describe('the shuffle and the way back survive the app restarting', () => {
+  it('keeps the back-trail by filename, which outlives a reload', () => {
+    expect(app).toMatch(/_playHistory\.push\(currentSong\.fn\)/);
+    expect(app, 'still pushing ids, which are regenerated each load')
+      .not.toMatch(/_playHistory\.push\(currentSong\.id\)/);
+  });
+
+  it('looks the previous song up by filename', () => {
+    const prev = block('handlePrev');
+    expect(prev).toMatch(/prevFn/);
+    expect(prev).toMatch(/s\.fn === prevFn/);
+  });
+
+  it('saves the trail and reads it back', () => {
+    expect(block('saveUIState')).toMatch(/history: _playHistory\.slice\(-60\)/);
+    expect(app).toMatch(/_playHistory = state\.history\.slice\(-60\)/);
+  });
+
+  it('drops deleted songs from the trail by filename too', () => {
+    // Otherwise Back could reach a song that is no longer there.
+    expect(app).toMatch(/_playHistory\.filter\(function\(fn\) \{ return !goneFns\.has\(fn\); \}\)/);
+    expect(app).toMatch(/var goneFns = new Set/);
+  });
+
+  it('puts an over-cap queue in IndexedDB instead of dropping it', () => {
+    expect(block('saveUIState')).toMatch(/bigQueue: \(queue\.length > QUEUE_SAVE_MAX\)/);
+    const save = block('saveBigQueueLater');
+    expect(save).toMatch(/queue\.length <= QUEUE_SAVE_MAX/);   // small ones stay in localStorage
+    expect(save).toMatch(/BIG_QUEUE_KEY/);
+  });
+
+  it('saves the order AFTER the shuffle, not the list as it arrived', () => {
+    // Saving first stored the pre-shuffle order, so the restored queue
+    // diverged from the one actually being listened to.
+    const ps = block('playSong');
+    expect(ps.indexOf('saveBigQueueLater()'),
+      'the queue is saved before playSong reshuffles its tail')
+      .toBeGreaterThan(ps.indexOf('queue = queue.slice(0, _ci + 1).concat(_remaining)'));
+  });
+
+  it('only takes the stored order if it really contains the playing song', () => {
+    // rebuildQueue falls back to `songs` when it does not — which is the very
+    // state being fixed, so adopting it would be a no-op dressed as a fix.
+    const prime = block('primeRestoredSong');
+    expect(prime).toMatch(/rebuilt !== songs/);
+  });
+});

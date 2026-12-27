@@ -1479,6 +1479,7 @@ function deleteSongsFromDevice(songsToDelete) {
   function removeFromMemory(confirmed) {
     var gone = confirmed || songsToDelete;
     var ids = new Set(gone.map(function(s) { return s.id; }));
+    var goneFns = new Set(gone.map(function(s) { return s.fn; }));
     // Deleting the song that is playing should move on to the next one, so work
     // out its successor while the queue still holds the original order.
     var wasPlaying = currentSong && ids.has(currentSong.id);
@@ -1504,7 +1505,7 @@ function deleteSongsFromDevice(songsToDelete) {
     // Purge every other reference, or the song lingers as a ghost: skipping back
     // could still reach it through the history, and a preloaded deleted track
     // would be swapped in by the gapless handoff.
-    _playHistory = _playHistory.filter(function(id) { return !ids.has(id); });
+    _playHistory = _playHistory.filter(function(fn) { return !goneFns.has(fn); });
     if (preloadedSong && ids.has(preloadedSong.id)) { preloadedSong = null; preloadedUrl = ''; }
     gone.forEach(function(s) { delete _audioRetried[s.id]; });
     // Drop the saved manual edits too. Left behind they keep growing, and a file
@@ -2170,7 +2171,14 @@ var volume = 0.8;
 var isMuted = false;
 var isShuffled = false;
 var repeatMode = 'off';
-var _playHistory = [];    // song IDs played in order, most recent last
+// Filenames, not ids, in play order, most recent last.
+//
+// genId() hands out fresh ids on every load, so a history of ids meant nothing
+// the moment the app restarted — and Android restarts this one constantly.
+// Back then fell through to queue[idx - 1], which is only the song you came
+// from if the queue survived as well. A filename is the same string every
+// load, so the trail still points at the right songs afterwards.
+var _playHistory = [];
 var _historyJump = false; // set true by handlePrev so playSong skips the push
 var showNowPlaying = false;
 var selectedArtist = null;
@@ -2191,6 +2199,7 @@ var queue = [];
 // longer one is "everything", which is what the fallback rebuilds anyway.
 var QUEUE_SAVE_MAX = 600;
 var _restoreQueueFns = null;
+var _restoreBigQueue = false;
 var apiKey = localStorage.getItem('gemini_api_key') || '';
 var _GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
 var _GEMINI_LIST = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -7242,7 +7251,7 @@ function playInOrder(list) {
 
 function playSong(song, songList) {
   if (currentSong && !_historyJump) {
-    _playHistory.push(currentSong.id);
+    _playHistory.push(currentSong.fn);
     if (_playHistory.length > 200) _playHistory.shift();
   }
   _historyJump = false;
@@ -7269,6 +7278,11 @@ function playSong(song, songList) {
     }
     queue = queue.slice(0, _ci + 1).concat(_remaining);
   }
+  // AFTER the reshuffle above, which is the order actually played. Saving
+  // before it stored the list as it arrived and the restored queue then
+  // diverged from the one you had been listening to. Debounced, and a no-op
+  // for a queue small enough that saveUIState already keeps it.
+  saveBigQueueLater();
   currentTime = 0;
   duration = song.dur || 0;
   if (ensureSongUrl(song)) {
@@ -7370,7 +7384,7 @@ function handleNext() {
     // kept. Without this, every gapless handoff was missing from the trail and
     // Previous jumped to whatever came before the last *manual* pick.
     if (currentSong && !_historyJump) {
-      _playHistory.push(currentSong.id);
+      _playHistory.push(currentSong.fn);
       if (_playHistory.length > 200) _playHistory.shift();
     }
     _historyJump = false;
@@ -7420,8 +7434,9 @@ function handlePrev() {
   preloadedSong = null;
   _historyJump = true; // don't push current song when going backwards
   if (_playHistory.length > 0) {
-    var prevId = _playHistory.pop();
-    var prevSong = songMap[prevId] || queue.find(function(s) { return s.id === prevId; });
+    var prevFn = _playHistory.pop();
+    var prevSong = queue.find(function(s) { return s.fn === prevFn; })
+                || songs.find(function(s) { return s.fn === prevFn; });
     if (prevSong) { playSong(prevSong, queue); return; }
   }
   // Fallback when history is empty: go to previous index in queue
@@ -7829,6 +7844,20 @@ function primeRestoredSong() {
   currentTime = (standIn && (isPlaying || audio.src)) ? liveTime : _restoreSongTime;
   duration    = match.dur || duration || 0;
   if (!queue.length) queue = rebuildQueue(_restoreQueueFns, match);
+  // A queue too big for localStorage was saved to IndexedDB instead. Fetch it
+  // and put the real order back, rather than leaving Next to walk the library
+  // in date-added order and serve up the same recent songs again.
+  if (_restoreBigQueue && !_restoreQueueFns) {
+    _restoreBigQueue = false;
+    loadBigQueue().then(function(fns) {
+      if (!fns || !fns.length || !currentSong) return;
+      var rebuilt = rebuildQueue(fns, currentSong);
+      // rebuildQueue falls back to `songs` when the playing song is not in the
+      // list it built; that is the very state being fixed, so only take it if
+      // it really is the saved order.
+      if (rebuilt !== songs) { queue = rebuilt; maybePreloadNext(); }
+    });
+  }
   // The stand-in had no place in the queue, so nothing was ever got ready
   // behind it. Now that the real song is in, arm it.
   if (standIn) maybePreloadNext();
@@ -11691,27 +11720,40 @@ function _promptUpdate(rel, apk, ahead) {
   overlay.className = 'modal-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:400;';
   var card = document.createElement('div');
+  // A column with ONE scrolling part. The whole card used to be the scroller,
+  // with Download the last thing inside it, so a release with a few lines of
+  // notes pushed the button below the fold and the first thing you had to do
+  // with an update was scroll to find how to take it. Only the notes scroll
+  // now; the title and the buttons are pinned, so Download is on screen the
+  // moment the dialog opens, whatever the notes say.
   card.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);'
-    + 'width:min(90vw,380px);max-height:80vh;overflow:auto;background:var(--bg-card);'
+    + 'width:min(90vw,380px);max-height:80vh;display:flex;flex-direction:column;'
+    + 'overflow:hidden;background:var(--bg-card);'
     + 'border:1px solid var(--border);border-radius:18px;padding:20px;z-index:401;';
   card.innerHTML =
-      '<div style="font-size:17px;font-weight:700;margin-bottom:4px;">Update available</div>'
-    + '<div style="font-size:13px;color:var(--text-dim);margin-bottom:14px;">'
-    + escHtml(rel.tag_name) + (mb ? ' &bull; ' + mb : '')
-    + ' &bull; you have v' + escHtml(_appVersion.versionName) + escHtml(behind) + '</div>'
-    + (body ? '<div style="font-size:13px;color:var(--text-dim);white-space:pre-wrap;'
-              + 'line-height:1.5;margin-bottom:16px;">' + escHtml(body) + '</div>' : '')
-    + '<div style="font-size:12px;color:var(--text-faint);line-height:1.5;margin-bottom:16px;" id="updHint">'
-    + 'Installs straight over this one — nothing is lost.</div>'
-    + '<div id="updProgressWrap" class="hidden" style="margin-bottom:16px;">'
-    +   '<div style="height:6px;border-radius:3px;background:var(--bg-secondary);overflow:hidden;">'
-    +     '<div id="updProgressBar" style="height:100%;width:0%;background:var(--primary);transition:width 0.2s;"></div>'
-    +   '</div>'
-    +   '<div id="updProgressText" style="font-size:12px;color:var(--text-dim);margin-top:8px;">Starting…</div>'
+      '<div style="flex:none;">'
+    +   '<div style="font-size:17px;font-weight:700;margin-bottom:4px;">Update available</div>'
+    +   '<div style="font-size:13px;color:var(--text-dim);margin-bottom:14px;">'
+    +   escHtml(rel.tag_name) + (mb ? ' &bull; ' + mb : '')
+    +   ' &bull; you have v' + escHtml(_appVersion.versionName) + escHtml(behind) + '</div>'
     + '</div>'
-    + '<div style="display:flex;gap:10px;" id="updButtons">'
-    + '<button id="updLater" class="btn btn-secondary" style="flex:1;">Later</button>'
-    + '<button id="updNow" class="btn btn-primary" style="flex:1;">Download</button>'
+    // min-height:0 is what lets a flex child actually shrink and scroll.
+    + (body ? '<div style="flex:1 1 auto;min-height:0;overflow:auto;font-size:13px;'
+              + 'color:var(--text-dim);white-space:pre-wrap;line-height:1.5;'
+              + 'margin-bottom:16px;">' + escHtml(body) + '</div>' : '')
+    + '<div style="flex:none;">'
+    +   '<div style="font-size:12px;color:var(--text-faint);line-height:1.5;margin-bottom:16px;" id="updHint">'
+    +   'Installs straight over this one — nothing is lost.</div>'
+    +   '<div id="updProgressWrap" class="hidden" style="margin-bottom:16px;">'
+    +     '<div style="height:6px;border-radius:3px;background:var(--bg-secondary);overflow:hidden;">'
+    +       '<div id="updProgressBar" style="height:100%;width:0%;background:var(--primary);transition:width 0.2s;"></div>'
+    +     '</div>'
+    +     '<div id="updProgressText" style="font-size:12px;color:var(--text-dim);margin-top:8px;">Starting…</div>'
+    +   '</div>'
+    +   '<div style="display:flex;gap:10px;" id="updButtons">'
+    +   '<button id="updLater" class="btn btn-secondary" style="flex:1;">Later</button>'
+    +   '<button id="updNow" class="btn btn-primary" style="flex:1;">Download</button>'
+    +   '</div>'
     + '</div>';
 
   function close() { overlay.remove(); card.remove(); }
@@ -11849,6 +11891,33 @@ appEl.addEventListener('drop', function(e) {
 
 // ─── State Persistence (survives app-switch page reloads) ───
 
+// A queue too big for localStorage goes beside the library in IndexedDB.
+// Written only when the queue actually changes, never on the render-time save,
+// because it can be fifteen thousand strings.
+var BIG_QUEUE_KEY = 'queue';
+var _bigQueueTimer = null;
+function saveBigQueueLater() {
+  clearTimeout(_bigQueueTimer);
+  if (queue.length <= QUEUE_SAVE_MAX) return;   // localStorage covers this one
+  var fns = queue.map(function(s) { return s.fn; });
+  _bigQueueTimer = setTimeout(function() {
+    openLibDb().then(function(db) {
+      var tx = db.transaction(LIB_STORE, 'readwrite');
+      tx.objectStore(LIB_STORE).put(fns, BIG_QUEUE_KEY);
+    }).catch(function() {});
+  }, 1200);
+}
+function loadBigQueue() {
+  return openLibDb().then(function(db) {
+    return new Promise(function(resolve) {
+      var req = db.transaction(LIB_STORE, 'readonly')
+                  .objectStore(LIB_STORE).get(BIG_QUEUE_KEY);
+      req.onsuccess = function() { resolve(req.result || null); };
+      req.onerror   = function() { resolve(null); };
+    });
+  }).catch(function() { return null; });
+}
+
 function saveUIState() {
   try {
     var state = {
@@ -11875,6 +11944,18 @@ function saveUIState() {
       } : null,
       queueFns: (queue.length && queue.length <= QUEUE_SAVE_MAX)
         ? queue.map(function(s) { return s.fn; }) : null,
+      // Shuffling the Songs tab builds a queue of the whole library, which is
+      // far past QUEUE_SAVE_MAX, so queueFns above was null and the shuffle was
+      // thrown away on every restart. rebuildQueue then fell back to `songs` in
+      // library order, and Next walked the songs either side of the current one
+      // by date added — which is why reopening the app kept serving up the same
+      // recently added tracks instead of carrying on through the shuffle. Too
+      // big for localStorage, so it goes to IndexedDB, where the library
+      // already lives.
+      bigQueue: (queue.length > QUEUE_SAVE_MAX),
+      // The trail for Back. Ids were useless across a restart; filenames are
+      // not. Only the recent end is worth keeping.
+      history: _playHistory.slice(-60),
       nowPlaying: showNowPlaying,
       albumFilter: albumFilter,
       sortMode: sortMode,
@@ -11928,6 +12009,8 @@ function restoreUIState() {
       _restoreSongFn   = state.songFn;
       _restoreSongTime = state.time || 0;
       _restoreQueueFns = state.queueFns || null;
+      _restoreBigQueue = !!state.bigQueue;
+      if (Array.isArray(state.history)) _playHistory = state.history.slice(-60);
       // Only trusted when it is the song we are actually looking for, so a
       // stale snapshot from an older save can never be shown.
       _restoreSongSnap = (state.song && state.song.fn === state.songFn) ? state.song : null;
