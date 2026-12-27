@@ -7618,6 +7618,8 @@ function pushPlaybackPosition(force) {
  */
 var _restoreSongFn = null;
 var _restoreSongTime = 0;
+// Enough of the song to show it before the library is loaded. See saveUIState.
+var _restoreSongSnap = null;
 
 /**
  * Put a queue back behind the song that is playing.
@@ -7665,10 +7667,41 @@ function primeRestoredSong() {
   for (var i = 0; i < songs.length; i++) {
     if (songs[i].fn === _restoreSongFn) { match = songs[i]; break; }
   }
-  if (!match) return;
+
+  // Not in the library yet. On the first pass that is the ordinary case for a
+  // big library: only the preview is loaded, and the song may be past it. The
+  // saved snapshot is enough to put the player back now rather than after
+  // IndexedDB has handed over everything, and it carries the content URI, so
+  // the song can be played from it too. This call runs again once the library
+  // is whole, and the real song replaces this one below.
+  if (!match) {
+    if (_restoreSongSnap && !currentSong) {
+      var prov = {};
+      Object.keys(_restoreSongSnap).forEach(function(k) { prov[k] = _restoreSongSnap[k]; });
+      prov.id = genId();
+      prov.url = '';
+      prov.fav = false;
+      prov.playCount = 0;
+      // Marked so the swap below can tell it has been standing in, and so
+      // nothing mistakes it for a song that belongs to the library.
+      prov._provisional = true;
+      currentSong = prov;
+      currentTime = _restoreSongTime;
+      duration    = prov.dur || 0;
+      ensureSongUrl(prov);
+      updateMiniPlayer();
+    }
+    return;
+  }
+
+  // The real song is here. Carry over anything the stand-in has been doing —
+  // if it started playing, its position is the live one and resetting it to
+  // the saved time would jump the track backwards under the user.
+  var standIn = currentSong && currentSong._provisional;
+  var liveTime = standIn ? currentTime : null;
   currentSong = match;
-  currentTime = _restoreSongTime;
-  duration    = match.dur || 0;
+  currentTime = (standIn && (isPlaying || audio.src)) ? liveTime : _restoreSongTime;
+  duration    = match.dur || duration || 0;
   if (!queue.length) queue = rebuildQueue(_restoreQueueFns, match);
   // Never disturb playback that has already started.
   if (isPlaying || audio.src) { _restoreSongFn = null; return; }
@@ -11690,6 +11723,22 @@ function saveUIState() {
       album: selectedAlbum,
       genre: selectedGenre,
       songFn: currentSong ? currentSong.fn : null,
+      // Enough of the playing song to put the player back on screen without
+      // the library. Coming back to the app, only the localStorage preview is
+      // loaded at first — the first couple of thousand songs — so a song from
+      // deeper in a big library was simply not found, and the mini player
+      // could not appear until IndexedDB had handed over all 15,000. That is
+      // the second of nothing the user sees on every return. A few hundred
+      // bytes here removes the wait entirely.
+      song: currentSong ? {
+        fn: currentSong.fn, title: currentSong.title, artist: currentSong.artist,
+        album: currentSong.album, albumArtist: currentSong.albumArtist || '',
+        dur: currentSong.dur || 0, contentUri: currentSong.contentUri || '',
+        nativePath: currentSong.nativePath || '', albumArtUri: currentSong.albumArtUri || '',
+        genre: currentSong.genre || '', year: currentSong.year || '',
+        track: currentSong.track || 0, feat: currentSong.feat || '',
+        type: currentSong.type || ''
+      } : null,
       queueFns: (queue.length && queue.length <= QUEUE_SAVE_MAX)
         ? queue.map(function(s) { return s.fn; }) : null,
       nowPlaying: showNowPlaying,
@@ -11745,6 +11794,9 @@ function restoreUIState() {
       _restoreSongFn   = state.songFn;
       _restoreSongTime = state.time || 0;
       _restoreQueueFns = state.queueFns || null;
+      // Only trusted when it is the song we are actually looking for, so a
+      // stale snapshot from an older save can never be shown.
+      _restoreSongSnap = (state.song && state.song.fn === state.songFn) ? state.song : null;
       primeRestoredSong();
     }
 
