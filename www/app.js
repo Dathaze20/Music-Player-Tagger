@@ -1026,12 +1026,42 @@ function maybeShowLegacyAppBanner() {
   }).catch(function() {});
 }
 
+/**
+ * The one setting that decides whether music survives leaving the app.
+ *
+ * This used to ask once in a lifetime. A flag was written the first time the
+ * banner was shown OR dismissed OR the exemption was found to be on, and from
+ * then on the function returned on its first line and never asked Android
+ * anything again. It was also only called from inside the first scan's success
+ * branch, so on later launches it did not run at all.
+ *
+ * Battery exemption is not a thing you set once. Android and Samsung's own
+ * battery manager take it back — after an update, after a spell of not using
+ * the app, or when "put unused apps to sleep" sweeps it up. When that happened
+ * the app went quiet about it forever: playback started dying in the
+ * background again and nothing on screen connected the two. "I could have
+ * sworn I had that fixed" is exactly what this produces.
+ *
+ * So: ask Android every time, and treat a dismissal as "not now" rather than
+ * "never". If the exemption is on, any snooze is cleared, so losing it later
+ * brings the banner straight back.
+ */
+var BATT_SNOOZE_MS = 14 * 24 * 60 * 60 * 1000;   // a fortnight
+
 function maybeShowBatteryBanner() {
   if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative()) return;
-  if (localStorage.getItem('muzio_battery_banner_done')) return;
   NativeBridge.isBatteryOptimizationExempt().then(function(res) {
-    if (res && res.exempt) { localStorage.setItem('muzio_battery_banner_done', '1'); return; }
-    var old = document.querySelector('.battery-banner');
+    var existing = document.querySelector('.battery-banner');
+    if (res && res.exempt) {
+      // Settled. Drop the snooze so a later revocation is caught at once
+      // rather than a fortnight afterwards.
+      try { localStorage.removeItem('muzio_battery_snooze'); } catch (e) {}
+      if (existing) existing.remove();
+      return;
+    }
+    var snoozed = parseInt(localStorage.getItem('muzio_battery_snooze') || '0', 10);
+    if (snoozed && (Date.now() - snoozed) < BATT_SNOOZE_MS) return;
+    var old = existing;
     if (old) return;
     var b = document.createElement('div');
     b.className = 'battery-banner';
@@ -1043,12 +1073,16 @@ function maybeShowBatteryBanner() {
       + '<button class="battery-banner-dismiss">&#10005;</button>';
     document.body.appendChild(b);
     b.querySelector('.battery-banner-fix').onclick = function() {
-      localStorage.setItem('muzio_battery_banner_done', '1');
+      // Deliberately records nothing. The old code wrote "done" here, BEFORE
+      // the system screen had even opened — so backing out of that screen
+      // without granting anything silenced the banner for good. Coming back
+      // to the app re-checks, and the banner goes only if it really is on.
       b.remove();
       NativeBridge.requestBatteryOptimizationExemption();
     };
     b.querySelector('.battery-banner-dismiss').onclick = function() {
-      localStorage.setItem('muzio_battery_banner_done', '1');
+      // "Not now", not "never".
+      try { localStorage.setItem('muzio_battery_snooze', String(Date.now())); } catch (e) {}
       b.remove();
     };
   }).catch(function() {});
@@ -11706,6 +11740,11 @@ document.getElementById('checkUpdateBtn').onclick = function() {
 document.addEventListener('deviceready', updateDrawerForPlatform, false);
 setTimeout(updateDrawerForPlatform, 200);
 
+// Every launch, not only the one where the first scan happened to find songs.
+// Whether music survives leaving the app hangs on this, and the exemption can
+// be taken back at any time without the app being told.
+setTimeout(maybeShowBatteryBanner, 4000);
+
 var appEl = document.getElementById('app');
 appEl.addEventListener('dragover', function(e) { e.preventDefault(); });
 appEl.addEventListener('drop', function(e) {
@@ -11843,6 +11882,9 @@ document.addEventListener('visibilitychange', function() {
     _reconcileCurrentSongWithAudio();
     render();
     if (showNowPlaying && currentSong) renderNowPlaying();
+    // Coming back is when a grant would just have been made on the system
+    // screen — and when a revocation would first be worth saying.
+    maybeShowBatteryBanner();
   }
 });
 window.addEventListener('beforeunload', saveUIState);
@@ -12153,7 +12195,9 @@ function nativeAutoScan() {
     if (typeof NativeBridge !== 'undefined' && NativeBridge.requestNotificationPermission) {
       NativeBridge.requestNotificationPermission().catch(function() {});
     }
-    // Show battery optimization banner once — critical for background playback on Samsung
+    // Also checked on every launch and on every return to the app, below —
+    // this call just brings it forward for someone who has only now finished
+    // their first scan.
     setTimeout(maybeShowBatteryBanner, 3000);
   }).catch(function(e) {
     nativeScanning = false;
