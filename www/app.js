@@ -859,6 +859,27 @@ function maybePreloadNext() {
   audioPreload.load();
 }
 
+// Arm the preload as soon as the current file is playable, instead of leaving
+// it to a timeupdate that only fires once the track is past 4 seconds. One
+// listener at a time: flicking through songs calls this repeatedly and each
+// new track supersedes the last. 'canplay' is the point the current file has
+// stopped waiting on the disk, so fetching the next can no longer slow it.
+var _preloadArmTimer = null;
+function _armPreloadNow() {
+  clearTimeout(_preloadArmTimer);
+  audio.removeEventListener('canplay', _armPreloadNow);
+  maybePreloadNext();
+}
+function _armPreloadWhenReady() {
+  clearTimeout(_preloadArmTimer);
+  audio.removeEventListener('canplay', _armPreloadNow);
+  if (audio.readyState >= 3) { maybePreloadNext(); return; }
+  audio.addEventListener('canplay', _armPreloadNow, { once: true });
+  // A file that never reports canplay — missing, or unreadable — must not
+  // leave the next song unprepared for good.
+  _preloadArmTimer = setTimeout(_armPreloadNow, 1500);
+}
+
 // ─── Media Session (lock screen / notification controls) ───
 
 // Track last-pushed native notification state to avoid redundant bridge calls
@@ -4132,7 +4153,7 @@ function renderPlaylists(el) {
     if (playBtn) {
       playBtn.onclick = function(e) {
         e.stopPropagation();
-        if (list.length) playSong(list[0], list);
+        if (list.length) playInOrder(list);
       };
     }
     cell.onclick = function(e) {
@@ -4315,7 +4336,7 @@ function renderSmartPlaylistDetail(el) {
   initScrollIndicator();
 
   var playAllBtn = document.getElementById('spDetPlayAll');
-  if (playAllBtn) playAllBtn.onclick = function() { if (list.length) playSong(list[0], list); };
+  if (playAllBtn) playAllBtn.onclick = function() { if (list.length) playInOrder(list); };
 
   var shuffleBtn = document.getElementById('spDetShuffle');
   if (shuffleBtn) shuffleBtn.onclick = function() {
@@ -4531,7 +4552,7 @@ function renderArtistDetail(el) {
   initLazyArt(el);
 
   document.getElementById('playAllBtn').onclick = function() {
-    if (artistSongs.length > 0) playSong(artistSongs[0], artistSongs);
+    if (artistSongs.length > 0) playInOrder(artistSongs);
   };
   document.getElementById('shuffleAllBtn').onclick = function() {
     if (artistSongs.length > 0) {
@@ -4643,7 +4664,7 @@ function renderAlbumDetail(el) {
   initSwipeGestures(el);
 
   document.getElementById('playAlbumBtn').onclick = function() {
-    if (albumSongs.length > 0) playSong(albumSongs[0], albumSongs);
+    if (albumSongs.length > 0) playInOrder(albumSongs);
   };
   document.getElementById('shuffleAlbumBtn').onclick = function() {
     if (albumSongs.length > 0) {
@@ -6675,7 +6696,7 @@ function showArtistMenu(artistName) {
   }
 
   openBottomSheet(headerHTML, extras.concat([
-    { icon: '&#9654;',  label: 'Play',              action: function() { if (artistSongs.length) playSong(artistSongs[0], artistSongs); } },
+    { icon: '&#9654;',  label: 'Play',              action: function() { if (artistSongs.length) playInOrder(artistSongs); } },
     { icon: '&#8631;',  label: 'Play next',          action: function() { playNext(artistSongs); } },
     { icon: '&#8644;',  label: 'Add to queue',       action: function() { addToQueue(artistSongs); } },
     { icon: '&#8645;',  label: 'Shuffle',            action: function() {
@@ -6706,7 +6727,7 @@ function showAlbumMenu(album) {
     + '<div class="bs-meta">' + escHtml(album.artist) + ' &bull; ' + albumSongs.length + ' Songs</div>'
     + '</div>';
   openBottomSheet(headerHTML, [
-    { icon: '&#9654;', label: 'Play',         action: function() { if (albumSongs.length) playSong(albumSongs[0], albumSongs); } },
+    { icon: '&#9654;', label: 'Play',         action: function() { if (albumSongs.length) playInOrder(albumSongs); } },
     { icon: '&#8631;', label: 'Play next',    action: function() { playNext(albumSongs); } },
     { icon: '&#8644;', label: 'Add to queue', action: function() { addToQueue(albumSongs); } },
     { icon: '&#8645;', label: 'Shuffle',      action: function() {
@@ -7200,6 +7221,25 @@ function openEqPanel() {
   overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
 }
 
+// Play a list from the top, in its own order.
+//
+// Every "Shuffle" action in the app sets isShuffled = true, and until now
+// nothing ever set it back. Shuffle is also restored from saved state at
+// startup, so one tap of the shuffle button — or the shuffle FAB on the Songs
+// tab, which is easy to catch by accident — left it on for good, across every
+// later session. playSong reshuffles whatever follows the chosen song when it
+// is on, so "Play" on an album gave you track 1 and then a scramble, which is
+// not what the word means and is impossible to connect to a button you pressed
+// days ago.
+//
+// Pressing Play states the order you want, so it turns shuffle off. The
+// shuffle button itself is untouched: that is the way you say otherwise.
+function playInOrder(list) {
+  if (!list || !list.length) return;
+  isShuffled = false;
+  playSong(list[0], list);
+}
+
 function playSong(song, songList) {
   if (currentSong && !_historyJump) {
     _playHistory.push(currentSong.id);
@@ -7251,6 +7291,10 @@ function playSong(song, songList) {
   // The previous song's file is free now, so any tag write that was blocked on
   // it can go through.
   flushPendingTagWrites();
+  // Same gap as the handoff in handleNext, but this path opened its file cold,
+  // so wait until that file is ready before fetching the next one — arming now
+  // would have the two competing, and the song being waited on must win.
+  _armPreloadWhenReady();
 }
 
 // Update every play/pause indicator in the UI to match isPlaying.
@@ -7356,6 +7400,13 @@ function handleNext() {
     if (showNowPlaying) renderNowPlaying();
     else render();
     flushPendingTagWrites(); // gapless handoff skips playSong, so flush here too
+    // The handoff just consumed the preload, and nothing re-armed it until a
+    // timeupdate found the new track past 4 seconds. Flicking through songs
+    // never gets that far, so the first Next was instant and every one after
+    // it opened a file cold — which is most of them, if you move quickly.
+    // Arming here is free: the track now playing came out of the preload, so
+    // it is already buffered and there is nothing to compete with.
+    maybePreloadNext();
   } else {
     playSong(song, queue);
   }
@@ -7759,6 +7810,20 @@ function primeRestoredSong() {
   // if it started playing, its position is the live one and resetting it to
   // the saved time would jump the track backwards under the user.
   var standIn = currentSong && currentSong._provisional;
+
+  // You may have tapped a song while the library was still loading, and that
+  // choice outranks anything saved from last time. Adopting `match` here would
+  // overwrite it — and the guard further down then returns without touching
+  // audio.src, so the file you picked went on playing while the player, the
+  // mini player and Next all showed the song from last session. That is the
+  // "it jumps to another song" you get when you open the app and tap straight
+  // away; it took going back to a tab and picking something else to agree
+  // again. Nothing to restore in that case: you have already chosen.
+  if (currentSong && !standIn && currentSong.fn !== match.fn) {
+    _restoreSongFn = null;
+    return;
+  }
+
   var liveTime = standIn ? currentTime : null;
   currentSong = match;
   currentTime = (standIn && (isPlaying || audio.src)) ? liveTime : _restoreSongTime;

@@ -7,6 +7,30 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.38
+
+- **Flicking through songs is quick now, not just the first press.** The app
+  gets the next song ready behind the one playing, which is what makes Next
+  instant — but after a handoff nothing got the following song ready until the
+  new track had been playing for four seconds. Moving quickly never reaches
+  four seconds, so the first press was instant and every one after it opened a
+  file from scratch. Measured over twelve quick presses: one was instant
+  before, all twelve are now.
+- **"Play" plays an album in order again.** Every Shuffle button switched
+  shuffle on and nothing ever switched it off, and it was remembered between
+  sessions — so one tap of the shuffle button, or of the shuffle button on the
+  Songs tab, left it on for good. Playing an album then gave you track 1 and a
+  scramble, with no way to connect that to a button you pressed days earlier.
+  Pressing Play now says the order you want, so it turns shuffle off. The
+  shuffle button is untouched; that is still how you ask for it.
+- **Tapping a song as the app opens no longer jumps to a different one.** The
+  app puts last session's song back when the library finishes loading, and it
+  was doing that even if you had already picked something in the meantime. The
+  song you picked kept playing but the player showed the other one, so Next
+  and the mini player were all working from the wrong song — which is why only
+  picking another song put it right. Your choice now wins and the restore
+  stands down.
+
 ## v1.9.37
 
 - **Next should be quick again straight after switching back to the app.**
