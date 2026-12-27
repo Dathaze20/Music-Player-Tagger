@@ -715,11 +715,21 @@ body {
   overflow-wrap: break-word;
   word-break: break-word;
 }
+/* Clear Library is the one item in this menu that cannot be undone. It sat
+   in the same grey as Ringtone & Alerts, one row below it. */
+.drawer-item-danger,
+.drawer-item-danger .icon { color: #ff8a80; }
+.drawer-item-danger:active { background: rgba(255,138,128,0.10); }
+
+/* The version is the first thing anyone is asked for when something is
+   wrong, so it has to be readable. It was 10px at 18% white — a ghost. */
 .drawer-footer {
   padding: 16px;
   border-top: 1px solid var(--border);
   text-align: center;
-  font-size: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
   color: var(--text-faint);
 }
 
@@ -2424,7 +2434,7 @@ body.np-open .alpha-strip { display: none !important; }
 }
 .drawer-item { padding: 15px 24px; font-size: 15px; }
 .drawer-item .icon { font-size: 22px; }
-.drawer-footer { color: rgba(255,255,255,0.18); border-top: 1px solid rgba(255,255,255,0.05); }
+.drawer-footer { color: rgba(255,255,255,0.58); border-top: 1px solid rgba(255,255,255,0.05); }
 
 /* ─── Drawer profile card ─── */
 .drawer-profile {

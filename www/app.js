@@ -8401,6 +8401,37 @@ function searchCoverArtOnWeb(song) {
   }
 }
 
+/**
+ * The song as the editor currently shows it, not as it was stored.
+ *
+ * AI Fill was handed the song object the editor was opened with, so it always
+ * searched the OLD tags. Correcting a misspelt album in the box and pressing
+ * AI Fill again looked up the misspelling again and came back with nothing —
+ * reported as the button being "stubborn": you had typed the record's exact
+ * name and it still said no. Whatever is in the boxes is the user's best
+ * information about the record, so that is what gets searched.
+ *
+ * Falls back to the stored value per field, so a box the editor does not have
+ * behaves as it always did.
+ */
+function _songFromEditor(song) {
+  function box(id, fallback) {
+    var el = document.getElementById(id);
+    if (!el) return fallback || '';
+    var v = String(el.value || '').trim();
+    return v || fallback || '';
+  }
+  var edited = {};
+  Object.keys(song).forEach(function(k) { edited[k] = song[k]; });
+  edited.title       = box('teTitle',       song.title);
+  edited.artist      = box('teArtist',      song.artist);
+  edited.album       = box('teAlbum',       song.album);
+  edited.albumArtist = box('teAlbumArtist', song.albumArtist);
+  edited.year        = box('teYear',        song.year);
+  edited.genre       = box('teGenre',       song.genre);
+  return edited;
+}
+
 // Primary AI Fill: MusicBrainz first (free, always), Gemini fills remaining gaps if key set.
 /**
  * What to say after an AI Fill.
@@ -9173,7 +9204,10 @@ function openSongEditModal(songId, songKey) {
   // offers the other two ways of getting a cover now, with that same picker
   // kept as the last entry — the one that always works.
   document.getElementById('teArtPencil').onclick = function() {
-    openCoverArtMenu(song, {
+    // Search what the boxes say, not what was stored — correcting the album
+    // name and then asking for the cover searched the old name, so a record
+    // as well known as "Born Again" could come back with nothing.
+    openCoverArtMenu(_songFromEditor(song), {
       subtitle: song.title || song.fn || '',
       hasArt: hasArtAlready,
       apply: showPendingArt,
@@ -9276,7 +9310,7 @@ function openSongEditModal(songId, songKey) {
       teAiBtn.onclick = function() {
         teAiBtn.disabled = true; teAiBtn.textContent = 'Looking up…';
         teAiBtn.classList.remove('is-suggesting');
-        aiFill(song).then(function(result) {
+        aiFill(_songFromEditor(song)).then(function(result) {
           teAiBtn.disabled = false; teAiBtn.innerHTML = '&#10004; Done';
           var filled = 0;
           [
@@ -9306,7 +9340,26 @@ function openSongEditModal(songId, songKey) {
           if (filled > 0) {
             showToast(fillResultToast(result));
           } else {
-            showToast('Already complete — nothing to fill', 3000);
+            // "Already complete — nothing to fill" was said in two very
+            // different situations: the record genuinely had every field, and
+            // the lookups found nothing at all. The second is not completeness
+            // and saying so sent people hunting for a fault in their tags.
+            // Tell them apart, and when there is no key say that the AI half
+            // never ran — MusicBrainz alone often has no answer for a mixtape
+            // or a bootleg.
+            var stillEmpty = ['teArtist', 'teAlbum', 'teYear', 'teGenre'].filter(function(id) {
+              var el = document.getElementById(id);
+              return el && !String(el.value || '').trim();
+            }).length;
+            if (!stillEmpty) {
+              showToast('Already complete — nothing to fill', 3000);
+            } else if (!apiKey) {
+              showToast('Nothing found in the music database. Add a free Gemini key '
+                        + 'in the menu and AI Fill can answer too.', 6000);
+            } else {
+              showToast('Nothing found for this one. Check the album name and '
+                        + 'artist spelling, then try again.', 5000);
+            }
           }
         }).catch(function(err) {
           teAiBtn.disabled = false; teAiBtn.innerHTML = '&#10024; AI Fill';
@@ -10510,9 +10563,168 @@ function _testGeminiKeyQuietly() {
   });
 }
 
+// ─── Rate & Share ───
+
+// Open a link the way the API-key sheet does: the native browser when there
+// is one, a new tab otherwise.
+function _openLink(url) {
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isNative()) {
+    NativeBridge.openExternal(url).catch(function() {
+      showToast('Could not open the browser', 3000);
+    });
+  } else {
+    window.open(url, '_blank');
+  }
+}
+
+// An Android WebView has no navigator.clipboard.writeText, so fall back to a
+// hidden textarea and execCommand, which it does have.
+function _copyText(text) {
+  function viaTextarea() {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-1000px;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    showToast(ok ? 'Link copied' : 'Could not copy the link', ok ? 1800 : 3000);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function() {
+      showToast('Link copied', 1800);
+    }, viaTextarea);
+  } else {
+    viaTextarea();
+  }
+}
+
+function _sheetHeader(title, note) {
+  return '<div class="bs-title">' + escHtml(title) + '</div>'
+       + '<div class="bs-meta" style="white-space:normal;line-height:1.5;">' + escHtml(note) + '</div>';
+}
+
+/**
+ * "Rate My Music".
+ *
+ * There is no app store to send anyone to. The only rating this app has is a
+ * GitHub star, and GitHub needs a free account — a real wall for anyone who
+ * is not a developer. People were being told "give me a star", landing on a
+ * page they did not recognise, and giving up.
+ *
+ * So say what it is BEFORE sending them rather than after. Someone who reads
+ * this and taps through knows what they are signing up for; someone who does
+ * not can send a thank-you instead, which costs them nothing and still says
+ * the app was worth opening.
+ */
+function showRateSheet() {
+  toggleDrawer(false);
+  openBottomSheet(
+    _sheetHeader('Rate My Music',
+      'A star is this app\u2019s version of a like \u2014 it is how people find it. ' +
+      'It needs a free GitHub account, which takes about a minute.'),
+    [
+      { icon: '&#11088;', label: 'Star it on GitHub',
+        action: function() { _openLink('https://github.com/' + GITHUB_REPO); } },
+      { icon: '&#128172;', label: 'Just say thanks instead',
+        action: function() {
+          _openLink('https://github.com/' + GITHUB_REPO
+                    + '/issues/new?title=' + encodeURIComponent('Thanks!'));
+        } },
+    ]);
+}
+
+/**
+ * "Share My Music" — hand somebody the app itself.
+ *
+ * The existing QR code shares SONGS over Wi-Fi and needs both phones on the
+ * same network. This one is just the download page, so it works anywhere.
+ */
+function showShareAppSheet() {
+  toggleDrawer(false);
+  var url = 'https://github.com/' + GITHUB_REPO + '/releases/latest';
+  openBottomSheet(
+    _sheetHeader('Share My Music', 'Anyone can install it from this link \u2014 no account needed.'),
+    [
+      { icon: '&#128279;', label: 'Copy the download link',
+        action: function() { _copyText(url); } },
+      { icon: '&#9638;',   label: 'Show a QR code',
+        action: function() { showAppQrModal(url); } },
+      { icon: '&#127758;', label: 'Open the download page',
+        action: function() { _openLink(url); } },
+    ]);
+}
+
+// A QR of a plain URL. Unlike showShareQrModal this starts no server and
+// needs no Wi-Fi — there is nothing to serve, just a link to carry.
+function showAppQrModal(url) {
+  var overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;';
+  var card = document.createElement('div');
+  card.style.cssText = 'background:var(--bg-secondary);border-radius:20px;padding:24px;width:100%;max-width:340px;display:flex;flex-direction:column;align-items:center;gap:14px;';
+
+  var title = document.createElement('div');
+  title.style.cssText = 'font-weight:700;font-size:16px;text-align:center;';
+  title.textContent = 'My Music';
+  card.appendChild(title);
+
+  var qrWrap = document.createElement('div');
+  qrWrap.style.cssText = 'width:240px;height:240px;border-radius:12px;background:#fff;display:flex;align-items:center;justify-content:center;color:#333;';
+  qrWrap.textContent = '…';
+  card.appendChild(qrWrap);
+
+  var hint = document.createElement('div');
+  hint.style.cssText = 'font-size:12px;color:var(--text-faint);text-align:center;line-height:1.5;';
+  hint.textContent = 'Point a camera at this to install the app.';
+  card.appendChild(hint);
+
+  var closeBtn = document.createElement('button');
+  closeBtn.style.cssText = 'padding:10px 32px;border-radius:24px;border:none;background:var(--primary);color:#fff;font-size:15px;font-weight:600;';
+  closeBtn.textContent = 'Close';
+  function dismiss() { if (overlay.parentNode) document.body.removeChild(overlay); }
+  closeBtn.onclick = dismiss;
+  overlay.onclick = function(e) { if (e.target === overlay) dismiss(); };
+  card.appendChild(closeBtn);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isNative() && NativeBridge.generateQrCode) {
+    NativeBridge.generateQrCode(url, 600).then(function(dataUrl) {
+      var img = document.createElement('img');
+      img.style.cssText = 'width:240px;height:240px;border-radius:12px;object-fit:contain;';
+      img.src = dataUrl;
+      qrWrap.innerHTML = '';
+      qrWrap.appendChild(img);
+    }).catch(function() {
+      qrWrap.textContent = 'QR unavailable';
+      hint.textContent = url;
+    });
+  } else {
+    qrWrap.textContent = 'QR unavailable';
+    hint.textContent = url;
+  }
+}
+
+document.getElementById('rateAppBtn').onclick = showRateSheet;
+document.getElementById('shareAppBtn').onclick = showShareAppSheet;
+
 document.getElementById('clearLibBtn').onclick = function() {
   toggleDrawer(false);
-  if (confirm('Clear your entire library? This cannot be undone.')) {
+  // The old wording was "Clear your entire library? This cannot be undone."
+  // which reads as though it deletes the music. It does not — the files stay
+  // on the phone and Rescan Library builds the list back. What it really
+  // destroys is every correction made since: tags, covers found by hand, play
+  // counts, favourites and playlists. That is the part worth warning about,
+  // and the part Export Backup can save first.
+  if (confirm(
+      'Clear your library list?\n\n' +
+      'Your music files are NOT deleted — they stay on your phone, and ' +
+      'Rescan Library builds the list back.\n\n' +
+      'But you WILL lose every tag you fixed, every cover you added, your ' +
+      'play counts, favourites and playlists. That cannot be undone.\n\n' +
+      'Use Export Backup first if you want to keep them.')) {
     audio.pause();
     isPlaying = false;
     songs = [];
@@ -10549,6 +10761,15 @@ var _profilePhoto = localStorage.getItem('muzio_profile_photo') || '';
 function _renderProfile() {
   var nameEl = document.getElementById('profileNameDisplay');
   if (nameEl) nameEl.textContent = _profileName || 'User';
+
+  // "Tap to edit name • tap photo to change" earns its place exactly once —
+  // the first time, when there is nothing on screen to suggest either is
+  // tappable. Once a name or a photo has been set, the line has taught what
+  // it had to teach and is just two rows of grey text above the menu. The
+  // pencil button beside it stays, and still says the same thing.
+  var sub = document.querySelector('.profile-sub');
+  if (sub) sub.classList.toggle('hidden', !!(_profileName || _profilePhoto));
+
   var inner = document.getElementById('profileAvatarInner');
   if (!inner) return;
   if (_profilePhoto) {
