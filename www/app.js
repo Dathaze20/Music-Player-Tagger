@@ -2214,6 +2214,40 @@ var audio = document.getElementById('audioEl');
 
 // ─── Derived Data ───
 
+/**
+ * Which cover do an album's own files agree on?
+ *
+ * Android does not store a picture per song. It hands each file an address
+ * built from its album_id — content://media/external/audio/albumart/<id> —
+ * and that bucket is only as good as the tags were when the file was scanned.
+ * A download that arrived untagged, or that Android filed under an id another
+ * record already owned, points at somebody else's cover.
+ *
+ * This used to take whichever song it reached first and had an address:
+ *
+ *     if (s.albumArtUri && !map[key].albumArtUri) map[key].albumArtUri = ...
+ *
+ * So in a 28-track album where 27 files agreed and ONE stray pointed at a
+ * different record, the stray won if it happened to come first — and the
+ * wrong cover spread to the album, to the artist's circle built from it, and
+ * to the mini player. Reproduced exactly that way before this was changed.
+ *
+ * Counting them and taking the majority lets the 27 win. It cannot rescue an
+ * album whose files ALL carry the same wrong id — nothing in the file says it
+ * is wrong — and that is what the tag editor's cover lookup is for.
+ *
+ * Ties break toward the address seen first, which is the old behaviour, so a
+ * two-file album where the two disagree looks exactly as it did before.
+ */
+function _votedArtUri(tally) {
+  if (!tally) return '';
+  var best = '', bestN = 0;
+  for (var u in tally) {
+    if (tally[u] > bestN) { bestN = tally[u]; best = u; }
+  }
+  return best;
+}
+
 function getArtists() {
   if (_artistsCache) return _artistsCache;
   var map = {};
@@ -2232,11 +2266,11 @@ function getArtists() {
     var custom = (s.art && s.art.indexOf('data:') === 0) ? s.art : '';
     var al = map[key].albums[s.album];
     if (!al) {
-      map[key].albums[s.album] = { year: s.year, uri: s.albumArtUri || '', custom: custom };
+      al = map[key].albums[s.album] = { year: s.year, uris: Object.create(null), custom: custom };
     } else {
-      if (!al.uri && s.albumArtUri) al.uri = s.albumArtUri;
-      if (!al.custom && custom)     al.custom = custom;
+      if (!al.custom && custom) al.custom = custom;
     }
+    if (s.albumArtUri) al.uris[s.albumArtUri] = (al.uris[s.albumArtUri] || 0) + 1;
     map[key].count++;
     if (!map[key].albumArtist && s.albumArtist) map[key].albumArtist = s.albumArtist;
   });
@@ -2265,7 +2299,7 @@ function getArtists() {
     });
     var uris = [];
     for (var i = 0; i < ordered.length && uris.length < 4; i++) {
-      var u = albums[ordered[i]].custom || albums[ordered[i]].uri;
+      var u = albums[ordered[i]].custom || _votedArtUri(albums[ordered[i]].uris);
       if (u && uris.indexOf(u) === -1) uris.push(u);
     }
     return uris;
@@ -2368,16 +2402,17 @@ function getAlbums(filter) {
     var artistKey = albumGroupKeyOf(s);
     var key = s.album + '|||' + artistKey;
     var art = safeArtUrl(s.art);
-    if (!map[key]) map[key] = { artist: artistKey, year: s.year, art: art, count: 0, type: s.type || 'Album', albumArtUri: '', genre: s.genre || '' };
+    if (!map[key]) map[key] = { artist: artistKey, year: s.year, art: art, count: 0, type: s.type || 'Album', artUris: Object.create(null), genre: s.genre || '' };
     map[key].count++;
     if (art && !map[key].art) map[key].art = art;
     if (s.genre && !map[key].genre) map[key].genre = s.genre;
-    if (s.albumArtUri && !map[key].albumArtUri) map[key].albumArtUri = s.albumArtUri;
+    // Counted, not first-wins — see _votedArtUri.
+    if (s.albumArtUri) map[key].artUris[s.albumArtUri] = (map[key].artUris[s.albumArtUri] || 0) + 1;
   });
   var all = Object.keys(map).map(function(key) {
     var name = key.split('|||')[0];
     var d = map[key];
-    return { name: name, artist: d.artist, year: d.year, art: d.art, albumArtUri: d.albumArtUri || '', songCount: d.count, type: d.type, genre: d.genre || '' };
+    return { name: name, artist: d.artist, year: d.year, art: d.art, albumArtUri: _votedArtUri(d.artUris), songCount: d.count, type: d.type, genre: d.genre || '' };
   });
 
   _albumsCache = all;
@@ -2611,12 +2646,13 @@ function getArtistAlbums(name) {
   list.forEach(function(s) {
     var art = safeArtUrl(s.art);
     if (!map[s.album]) {
-      map[s.album] = { year: s.year, art: art, count: 0, type: s.type, albumArtUri: '',
-                       artistKey: albumGroupKeyOf(s) };
+      map[s.album] = { year: s.year, art: art, count: 0, type: s.type,
+                       artUris: Object.create(null), artistKey: albumGroupKeyOf(s) };
     }
     map[s.album].count++;
     if (art && !map[s.album].art) map[s.album].art = art;
-    if (s.albumArtUri && !map[s.album].albumArtUri) map[s.album].albumArtUri = s.albumArtUri;
+    // Counted, not first-wins — see _votedArtUri.
+    if (s.albumArtUri) map[s.album].artUris[s.albumArtUri] = (map[s.album].artUris[s.albumArtUri] || 0) + 1;
   });
   return Object.keys(map).map(function(a) {
     // The album is filed under its album artist, which is not always the artist
@@ -2626,7 +2662,7 @@ function getArtistAlbums(name) {
     // reading "1 song" that turns into "0 songs" when tapped.
     var d = map[a];
     var real = getAlbumSongs(a, d.artistKey);
-    return { name: a, artist: d.artistKey, year: d.year, art: d.art, albumArtUri: d.albumArtUri || '',
+    return { name: a, artist: d.artistKey, year: d.year, art: d.art, albumArtUri: _votedArtUri(d.artUris),
              songCount: real.length || d.count, type: d.type };
   }).sort(function(a, b) {
     var ya = parseInt(a.year) || 9999;

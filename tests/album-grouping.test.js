@@ -35,7 +35,7 @@ const NAMES = [
   'getBestAlbumArtistKey', 'artistPageNameFor',
   'isUnknownArtistName', 'findArtistsFromAlbums',
   '_wordKey', 'artistFromAlbumName', 'isBrokenFile', 'albumsMissingArtist',
-  'getArtists', '_matchRank', '_hasSub', 'searchAlbumMatches',
+  'getArtists', '_matchRank', '_hasSub', '_votedArtUri', 'searchAlbumMatches',
 ];
 
 function loadLibrary(library) {
@@ -464,5 +464,77 @@ describe('_matchRank', () => {
   it('has nothing to say about a missing field', () => {
     expect(rank('', key('Nas'))).toBe(0);
     expect(rank(null, key('Nas'))).toBe(0);
+  });
+});
+
+// Android does not store a picture per song. Every file gets an address built
+// from its album_id, and that bucket is only as good as the tags were when the
+// file was scanned. A download that arrived untagged, or that Android filed
+// under an id another record already owned, points at somebody else's cover.
+//
+// The code used to take whichever song it reached first and had an address, so
+// ONE stray file in a 28-track album decided the cover for the whole record —
+// and for the artist's circle built from it. Reported in the wild as an artist
+// showing a completely different rapper's album cover.
+describe('an album takes the cover its own files agree on', () => {
+  const track = (n, uri, album, artist) => ({
+    title: 'Track ' + n, album: album || 'Medallions', artist: artist || 'SmooVth',
+    albumArtist: artist || 'SmooVth', track: n, dur: 180, year: '2019', albumArtUri: uri,
+  });
+  const RIGHT = 'content://media/external/audio/albumart/42';
+  const WRONG = 'content://media/external/audio/albumart/999';
+
+  // The stray is FIRST, which is exactly what used to make it win.
+  const strayFirst = [track(1, WRONG), ...Array.from({ length: 27 }, (_, i) => track(i + 2, RIGHT))];
+
+  it('one odd file out of 28 does not decide the cover', () => {
+    const albums = loadLibrary(strayFirst).getArtistAlbums('SmooVth');
+    expect(albums[0].albumArtUri).toBe(RIGHT);
+  });
+
+  it('and it does not reach the artist’s circle either', () => {
+    const artist = loadLibrary(strayFirst).getArtists()[0];
+    expect(artist.albumArtUris).toEqual([RIGHT]);
+  });
+
+  it('a unanimous album is untouched', () => {
+    const all = Array.from({ length: 4 }, (_, i) => track(i + 1, RIGHT));
+    expect(loadLibrary(all).getArtistAlbums('SmooVth')[0].albumArtUri).toBe(RIGHT);
+  });
+
+  it('an album with no art anywhere still reports none', () => {
+    const none = Array.from({ length: 3 }, (_, i) => track(i + 1, ''));
+    expect(loadLibrary(none).getArtistAlbums('SmooVth')[0].albumArtUri).toBe('');
+  });
+
+  it('a tie keeps the one seen first, as it always did', () => {
+    const tied = [track(1, WRONG), track(2, RIGHT)];
+    expect(loadLibrary(tied).getArtistAlbums('SmooVth')[0].albumArtUri).toBe(WRONG);
+  });
+
+  it('counts each album separately, not across the artist', () => {
+    // A loud wrong cover on one record must not be able to outvote another.
+    const two = [
+      ...Array.from({ length: 10 }, (_, i) => track(i + 1, WRONG, 'Loud Record')),
+      track(1, RIGHT, 'Quiet Record'),
+    ];
+    const albums = loadLibrary(two).getArtistAlbums('SmooVth');
+    const byName = Object.fromEntries(albums.map(a => [a.name, a.albumArtUri]));
+    expect(byName['Loud Record']).toBe(WRONG);
+    expect(byName['Quiet Record']).toBe(RIGHT);
+  });
+});
+
+describe('_votedArtUri', () => {
+  let vote;
+  beforeEach(() => { vote = loadLibrary([])._votedArtUri; });
+
+  it('returns the most common address', () => {
+    expect(vote({ a: 1, b: 5, c: 2 })).toBe('b');
+  });
+
+  it('has nothing to say about nothing', () => {
+    expect(vote(null)).toBe('');
+    expect(vote({})).toBe('');
   });
 });
