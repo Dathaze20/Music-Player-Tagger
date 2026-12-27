@@ -7,6 +7,22 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.37
+
+- **Next should be quick again straight after switching back to the app.**
+  v1.9.36 started showing the player from saved state before the whole library
+  had loaded, so you no longer wait to see what is playing. But that stand-in
+  carries an internal id that matches nothing yet, and every place that asks
+  "where is this song in the queue?" matched on that id alone — so while the
+  stand-in was on screen the app could not place the current song, and never
+  got the next one ready behind it. Next then had to open the file from
+  scratch, which is the delay you could hear, and it struck exactly when you
+  came back from another app. Songs are now also matched by filename, which is
+  the one thing that survives a reload.
+- Honest note: if Next was already slow for you before v1.9.36, this will not
+  be the whole story, and neither this nor v1.9.36 has touched the delay when
+  tapping along the seek bar. Both are still being looked at.
+
 ## v1.9.36
 
 - **You can open the album of a song you searched for.** Picking "Go to album"
