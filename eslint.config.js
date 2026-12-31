@@ -35,6 +35,8 @@ module.exports = [
         cancelAnimationFrame: 'readonly',
         AbortController: 'readonly',
         IntersectionObserver: 'readonly',
+        performance: 'readonly',
+        PerformanceObserver: 'readonly',
         MediaMetadata: 'readonly',
         NativeBridge: 'readonly',
         // Defined in app.js; native-bridge.js loads first and guards with typeof
