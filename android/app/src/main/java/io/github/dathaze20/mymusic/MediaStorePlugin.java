@@ -186,10 +186,30 @@ public class MediaStorePlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * Leave the app without destroying it.
+     *
+     * Back at the top level used to call finishAffinity(), which tears down the
+     * whole task — the activity, the WebView, and with it the audio element the
+     * music is actually playing from. So Back stopped the music dead and made
+     * the next launch a cold start, reloading a library of tens of thousands of
+     * songs, for what reads to the user as leaving the app the ordinary way.
+     *
+     * A music player should behave like Home here: the task goes to the
+     * background, the service keeps the notification, and the song keeps
+     * playing. Reopening is then instant, because nothing was thrown away.
+     *
+     * moveTaskToBack returns false when the activity is not the root of its
+     * task, which this one is. If that ever changes, do nothing rather than
+     * fall back to finishing — Back doing nothing is a smaller fault than Back
+     * silently killing playback, and Home still leaves.
+     */
     @PluginMethod
     public void exitApp(PluginCall call) {
         call.resolve();
-        getActivity().finishAffinity();
+        if (!getActivity().moveTaskToBack(true)) {
+            Log.w(TAG, "back: could not background the task, staying put");
+        }
     }
 
     /**

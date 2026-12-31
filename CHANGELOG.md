@@ -7,6 +7,23 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.39
+
+- **Back no longer kills the music and the app.** Pressing Back on the main
+  screen, with nothing left to close, used to shut the whole app down — not
+  send it to the background, but tear it down completely. The music is played
+  by the app's own screen, so destroying it stopped the song dead, and opening
+  the app again meant a cold start: reloading a library of fifteen thousand
+  songs from scratch. It now behaves the way Home does and the way every other
+  music player does. The song keeps playing, the notification stays, and coming
+  back is instant because nothing was thrown away. To close it properly, swipe
+  it away in the recent-apps list.
+
+  This is also part of the answer to music stopping when you leave the app.
+  Android genuinely does reclaim memory from apps in the background, and that
+  cause is still there — but every time you left using Back, this was doing it
+  instead, and that part is now fixed.
+
 ## v1.9.38
 
 - **Going back through songs works again after the app reopens.** Back keeps a
