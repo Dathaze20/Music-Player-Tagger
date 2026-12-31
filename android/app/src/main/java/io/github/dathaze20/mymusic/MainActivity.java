@@ -27,6 +27,37 @@ public class MainActivity extends BridgeActivity {
         handleVoiceIntent(getIntent());
     }
 
+    /**
+     * Pass Android's "I am running short of memory" on to the web layer.
+     *
+     * The app holds album art in memory to keep scrolling smooth. Android
+     * gives warning before it starts killing background apps, and an app that
+     * answers by giving memory back is far less likely to be the one taken —
+     * which, for a music player, is the song stopping in somebody's pocket.
+     *
+     * Everything dropped in response is also stored on disk, so this costs a
+     * few milliseconds of re-reading and nothing else. The lower levels are
+     * ignored deliberately: they fire routinely and dropping the cache on
+     * every one of them would make scrolling worse for no gain.
+     */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level < TRIM_MEMORY_RUNNING_LOW) return;
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().post(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            getBridge().getWebView().evaluateJavascript(
+                                "document.dispatchEvent(new Event('mymusicTrimMemory'));", null);
+                        } catch (Exception ignored) {}
+                    }
+                });
+            }
+        } catch (Exception ignored) {}
+    }
+
     @Override
     public void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
