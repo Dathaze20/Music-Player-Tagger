@@ -12560,7 +12560,9 @@ function handleHardwareBack() {
   }
   if (selectedGenre) { selectedGenre = null; render(); return; }
 
-  // 8. Nothing to dismiss — exit app
+  // 8. Nothing left to dismiss — leave the app. This backgrounds the task
+  //    rather than destroying it, so the music keeps playing and coming back
+  //    is instant; see exitApp in MediaStorePlugin.
   var plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.MediaStore;
   if (plugin && plugin.exitApp) {
     plugin.exitApp();
