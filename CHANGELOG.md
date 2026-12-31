@@ -7,6 +7,27 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.43
+
+- **Fixed the most likely reason the music stops on its own.** The app kept
+  every album cover in your library in memory and never gave any of them back.
+  The cache was built for about 25 MB; two lines then raised its own ceiling to
+  fit the whole library, which on a 3,500-album collection is closer to 180 MB
+  held for as long as the app is open.
+
+  An app that large sitting in the background is the first thing Android takes
+  when it needs memory — and when Android takes it, the music stops. Nothing
+  inside the player can prevent that, which is why the Back-button fix helped
+  but didn't finish the job.
+
+  The limit is now counted in bytes rather than in covers, so it holds whatever
+  the size of your library, and the covers are handed back whenever the app is
+  off screen. Android asking for memory is now answered instead of ignored.
+  Nothing is lost: every cover is also stored on disk, so coming back re-reads
+  only what is on screen, in about five milliseconds each.
+
+- Playback itself is untouched in this release.
+
 ## v1.9.42
 
 - **A way to measure the skip delay on the phone it actually happens on.**

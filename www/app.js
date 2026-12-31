@@ -175,13 +175,49 @@ function applyArt(el, dataUrls) {
 // Counted rather than measured with Object.keys, which is a walk of the whole
 // cache and would be paid on every view-signature check.
 var _artCacheCount = 0;
+
+// How much memory the covers are allowed, rather than how many there are.
+//
+// The cap used to be a count, and two places raised it to fit the whole
+// library so that nothing was evicted while scrolling. On a library of 3,500
+// albums that turns a cache designed for 25 MB into something around 180 MB,
+// held for the lifetime of the app and never given back. An app that size,
+// sitting in the background, is the first thing Android takes when it needs
+// memory — which is the music stopping in your pocket with nothing touched.
+//
+// Counting bytes instead means the limit holds whatever the library size and
+// whatever the covers weigh. Evicting costs an IndexedDB read of about 5ms,
+// not a native decode, so the cost of being wrong here is small and the cost
+// of being unbounded is the app being killed.
+var _ART_CACHE_BYTES_MAX  = 24 * 1024 * 1024;  // while the app is on screen
+var _ART_CACHE_BYTES_IDLE =  3 * 1024 * 1024;  // while it is in the background
+var _artCacheBytes = 0;
+
+function _artCacheTrim(budget) {
+  if (_artCacheBytes <= budget) return;
+  // Object key order is insertion order, and every read promotes by
+  // reinserting, so the oldest-used entries are at the front.
+  var keys = Object.keys(artCache);
+  for (var i = 0; i < keys.length && _artCacheBytes > budget; i++) {
+    var v = artCache[keys[i]];
+    if (v) _artCacheBytes -= v.length;
+    delete artCache[keys[i]];
+    _artCacheCount--;
+  }
+  if (_artCacheCount < 0) _artCacheCount = 0;
+}
+
 function artCacheSet(uri, data) {
   if (!data) return;
-  if (artCache[uri]) { delete artCache[uri]; artCache[uri] = data; return; } // promote to MRU
-  var keys = Object.keys(artCache);
-  if (keys.length >= _ART_CACHE_MAX) { delete artCache[keys[0]]; _artCacheCount--; } // evict LRU
+  if (artCache[uri]) {                                   // promote to MRU
+    _artCacheBytes -= artCache[uri].length;
+    delete artCache[uri];
+    _artCacheCount--;
+  }
   artCache[uri] = data;
+  _artCacheBytes += data.length;
   _artCacheCount++;
+  _artCacheTrim(_ART_CACHE_BYTES_MAX);
 }
 
 var _ART_HD_CACHE_MAX = 80;
@@ -254,10 +290,12 @@ function backgroundLoadAllArt() {
       uris.push(s.albumArtUri);
     }
   });
-  // Expand the in-memory cap to fit every unique album art so nothing gets
-  // evicted while loading — without this, loading 3629 arts into a 500-entry
-  // cache evicts the earliest ones, causing lag when the user scrolls back.
-  if (uris.length > _ART_CACHE_MAX) _ART_CACHE_MAX = uris.length + 100;
+  // This used to raise the cap to fit every unique cover, so that none were
+  // evicted while loading. That is what made the cache unbounded: on a big
+  // library it holds every cover for the life of the app. Scrolling back now
+  // re-reads an evicted cover from IndexedDB in about 5ms, which is a far
+  // better trade than being the largest app on the phone when Android starts
+  // reclaiming memory.
   var idx = 0;
   var active = 0;
   var MAX = 4; // 4 concurrent reads avoids memory spike on low-end devices
@@ -1712,10 +1750,15 @@ function loadPersistedArt() {
       var tx = db.transaction(ART_STORE_NAME, 'readonly');
       var result = {};
       var count = 0;
+      var bytes = 0;
       var req = tx.objectStore(ART_STORE_NAME).openCursor();
       req.onsuccess = function(e) {
         var cur = e.target.result;
-        if (cur && count < _ART_CACHE_MAX) { result[cur.key] = cur.value; count++; cur.continue(); }
+        if (cur && count < _ART_CACHE_MAX && bytes < _ART_CACHE_BYTES_MAX) {
+          result[cur.key] = cur.value; count++;
+          bytes += (cur.value && cur.value.length) || 0;
+          cur.continue();
+        }
         else resolve(result);
       };
       req.onerror = function() { resolve({}); };
@@ -1854,6 +1897,9 @@ var artCache = {};     // content:// URI → 192px base64 thumbnail
 var artCacheHD = {};   // content:// URI → 600px base64 for Now Playing
 var artInFlight = {};  // content:// URI → Promise (deduplicates concurrent requests)
 var _artBgLoading = false; // true while backgroundLoadAllArt is pumping
+// A ceiling on how many entries the startup read pulls out of IndexedDB. The
+// real limit is _ART_CACHE_BYTES_MAX; this only stops the preload walking a
+// library of tens of thousands before the byte budget has a chance to bite.
 var _ART_CACHE_MAX = 500; // ~50KB × 500 ≈ 25 MB — safe on mid-range Android
 
 // Playback speed
@@ -11333,6 +11379,14 @@ function _diagMark(key) {
 
 function _diagCanPlay() { _diagMark('can'); }
 
+// Android tells an app when it is running short, before it starts killing
+// things. Taking that seriously is cheaper than being killed: everything
+// dropped here is on disk already.
+document.addEventListener('mymusicTrimMemory', function() {
+  _artCacheTrim(0);
+  for (var k in artCacheHD) if (Object.prototype.hasOwnProperty.call(artCacheHD, k)) delete artCacheHD[k];
+});
+
 function _diagAttach() {
   try {
     _diag.obs = new PerformanceObserver(function(list) {
@@ -11384,6 +11438,9 @@ function _diagReport() {
        + '  freeze '   + _diagMedian(r.map(function(x) { return x.block; })));
   var hits = r.filter(function(x) { return x.hit; }).length;
   L.push('served from the preload: ' + hits + ' of ' + r.length);
+  L.push('cover cache: ' + Math.round(_artCacheBytes / 1048576) + ' MB in '
+       + _artCacheCount + ' covers (ceiling '
+       + Math.round(_ART_CACHE_BYTES_MAX / 1048576) + ' MB)');
   return L.join('\n');
 }
 
@@ -12204,9 +12261,24 @@ function _reconcileCurrentSongWithAudio() {
   _miniLastSongId = '';   // force the mini player to redraw with the right cover
 }
 
+// Give the covers back when the app is not on screen.
+//
+// Nothing is lost: every cover is also in IndexedDB, so coming back re-reads
+// what it needs in about 5ms each, and only for the rows actually on screen.
+// What it buys is not being the biggest thing in memory while the phone is in
+// a pocket, which is when Android goes looking for something to kill and the
+// music stops for no reason the user can see.
+function releaseIdleMemory() {
+  _artCacheTrim(_ART_CACHE_BYTES_IDLE);
+  // The full-size covers are for the Now Playing screen, which is not being
+  // looked at. The one in hand is reloaded on return by renderNowPlaying.
+  for (var k in artCacheHD) if (Object.prototype.hasOwnProperty.call(artCacheHD, k)) delete artCacheHD[k];
+}
+
 document.addEventListener('visibilitychange', function() {
   if (document.hidden) {
     saveUIState();
+    releaseIdleMemory();
     // Flush any pending debounced save so the library survives if the OS kills the process
     if (_saveLibraryTimer) { clearTimeout(_saveLibraryTimer); _saveLibraryTimer = null; saveLibrary(); }
   } else {
@@ -12320,7 +12392,7 @@ loadPersistedArt().then(function(cached) {
   var keys = Object.keys(cached);
   if (keys.length > 0) {
     // Expand cap before inserting so startup arts don't evict each other
-    if (keys.length > _ART_CACHE_MAX) _ART_CACHE_MAX = keys.length + 100;
+    // (the cap is a byte budget now — see _artCacheTrim)
     keys.forEach(function(k) { artCacheSet(k, cached[k]); });
     scheduleStartupRender(); // re-render with full art cache — no more pop-in
   }

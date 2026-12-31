@@ -29,6 +29,9 @@ function run(body) {
     const performance = { now: () => now };
     const _appVersion = { versionName: '1.9.41' };
     var _diag = { on: false, runs: [], cur: null, obs: null, worst: 0, unlock: 0 };
+    // the report also states how much memory the covers are holding
+    var _artCacheBytes = 12 * 1048576, _artCacheCount = 240;
+    var _ART_CACHE_BYTES_MAX = 24 * 1048576;
     ${block('_diagStart')}
     ${block('_diagPush')}
     ${block('_diagMark')}
@@ -147,6 +150,12 @@ describe('the text handed over', () => {
     expect(t).toMatch(/median/);
     expect(t).toMatch(/2100/);          // the slow one must be visible
     expect(t).toMatch(/served from the preload: 2 of 3/);
+  });
+
+  it('reports how much memory the covers are holding', () => {
+    // The cache being unbounded is why Android was killing the app; the size
+    // has to be visible or it goes back to being guessed at.
+    expect(report()).toMatch(/cover cache: 12 MB in 240 covers \(ceiling 24 MB\)/);
   });
 
   it('explains its own columns, so the numbers can be read without me', () => {
