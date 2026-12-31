@@ -7,6 +7,23 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.41
+
+- **Rolled back the playback change in v1.9.40.** The handoff rewritten in
+  v1.9.40 made skipping worse rather than better on a real phone, and the seek
+  bar froze harder than before, taking much of the screen with it. Playback is
+  back to exactly what v1.9.39 did, which was the better version. Nothing else
+  from v1.9.39 is affected: Back still leaves the app running instead of
+  shutting it down, and the music keeps playing.
+
+  What the change got wrong looks like this. The old code replaced the playing
+  file's address with the next one, which told the phone to stop fetching the
+  first. v1.9.40 kept the old track playing so it could fade out, which meant
+  two songs were being read from storage at the same moment through the one
+  small server inside the app. The reading is what the screen was waiting on,
+  so asking for two at once made the freeze worse. The short fade on a
+  deliberate skip is rolled back with it, since it was part of the same change.
+
 ## v1.9.40
 
 - **Skipping is as fast as the song that was already loaded.** The app has

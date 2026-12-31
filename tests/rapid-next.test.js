@@ -82,15 +82,10 @@ describe('flicking through songs stays instant', () => {
   });
 
   it('the real handoff re-arms before returning', () => {
-    // The slice now runs to the end of the gapless branch: the retire step
-    // added its own `} else {`, and stopping at the first one cut the re-arm
-    // out of the text being checked. The intent is unchanged — consuming the
-    // preload without replacing it is what made every press after the first
-    // open a file cold.
     const next = block('handleNext');
-    const handoff = next.slice(0, next.indexOf('\n  } else {\n    playSong'));
+    const handoff = next.slice(0, next.indexOf('} else {'));
     expect(handoff, 'handleNext consumes the preload without replacing it')
-      .toMatch(/maybePreloadNext/);
+      .toMatch(/maybePreloadNext\(\);/);
   });
 
   it('playSong waits for the current file before fetching the next', () => {
