@@ -7,6 +7,35 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.40
+
+- **Skipping is as fast as the song that was already loaded.** The app has
+  always fetched the next song ahead of time, into a second player, so Next
+  could be instant. It then ignored that: it took the *address* of the loaded
+  song, handed it to the player that was already going, and made it load the
+  same file all over again from nothing. Every bit of the preparation was
+  thrown away on every skip. The two players now swap roles instead — the one
+  already holding the song becomes the one you hear, and the one that was
+  playing goes off to fetch the next. Nothing is loaded twice.
+
+  This is most likely the same reason the seek bar sat still for three or four
+  seconds after a skip: the app could not know how long a track was until
+  enough of the file had arrived, and it was starting that wait over every
+  time.
+
+- **A song you ask for starts at full volume.** Crossfade was being applied to
+  deliberate skips, so pressing Next started the song silent and took the full
+  crossfade time — two seconds by default — to become audible. That reads as
+  the app being slow, not as a fade. Crossfade now applies where it was meant
+  to, when a track ends on its own; a press gets a fade just long enough to
+  avoid a click. Your crossfade setting is unchanged and still does what it
+  says between tracks.
+
+- **Crossfade now actually fades both ways.** The outgoing track used to be cut
+  off the instant the next one began, because both songs shared one player.
+  With two players the old track can fade down while the new one comes up,
+  which is what the setting always claimed to do.
+
 ## v1.9.39
 
 - **Back no longer kills the music and the app.** Pressing Back on the main
