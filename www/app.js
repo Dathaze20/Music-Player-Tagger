@@ -1967,6 +1967,10 @@ var EQ_PRESETS = {
 
 var eqGains = [0, 0, 0, 0, 0];
 var crossfadeDur = 2;
+// A deliberate skip should be audible at once. Starting a song at zero and
+// ramping it up over crossfadeDur reads as the app being slow, not as a fade,
+// so a manual skip gets only enough of a ramp to avoid a click at the splice.
+var MANUAL_FADE = 0.06;
 
 // ─── Volume boost ───
 //
@@ -7287,10 +7291,13 @@ function playSong(song, songList) {
   duration = song.dur || 0;
   if (ensureSongUrl(song)) {
     isPlaying = true;
-    if (prepareAudioOutput(crossfadeDur > 0)) {
+    // Tapping a song is a press, so it takes the short fade for the same
+    // reason Next does: a two-second ramp on something just asked for reads as
+    // the app being slow rather than as a fade.
+    if (prepareAudioOutput(MANUAL_FADE > 0)) {
       _gainMain.gain.cancelScheduledValues(_audioCtx.currentTime);
       _gainMain.gain.setValueAtTime(0, _audioCtx.currentTime);
-      _gainMain.gain.linearRampToValueAtTime(1, _audioCtx.currentTime + crossfadeDur);
+      _gainMain.gain.linearRampToValueAtTime(1, _audioCtx.currentTime + MANUAL_FADE);
     }
     audio.src = song.url;
     audio.playbackRate = playbackRate;
@@ -7357,7 +7364,12 @@ function togglePlay() {
   syncPlaybackUI();
 }
 
-function handleNext() {
+function handleNext(opts) {
+  // Only the 'ended' listener passes this. Every other caller is a press, and
+  // several are wired up as event handlers directly — so an Event object can
+  // arrive here as opts. It has no `natural`, and so reads as a manual skip,
+  // which is what it is.
+  var natural = !!(opts && opts.natural === true);
   if (!ensureQueue()) return;
   // "Stop at the end of this track" means this one finishes and nothing
   // follows — checked before repeat, which would otherwise start it again.
@@ -7377,7 +7389,6 @@ function handleNext() {
   // guard — see the note there. The queue is already shuffled, so the buffered
   // song is the right one in both modes.
   if (preloadedSong && preloadedSong.id === song.id && preloadedUrl) {
-    var savedUrl = preloadedUrl;
     preloadedUrl = '';
     preloadedSong = null;
     // This path skips playSong, which is where the history for Previous is
@@ -7401,12 +7412,37 @@ function handleNext() {
     _miniLastSongId = '';
     // This path used to touch neither the context nor the gain, so a handoff
     // into a suspended context played on in silence with nothing to recover it.
-    if (prepareAudioOutput(crossfadeDur > 0)) {
-      _gainMain.gain.cancelScheduledValues(_audioCtx.currentTime);
-      _gainMain.gain.setValueAtTime(0, _audioCtx.currentTime);
-      _gainMain.gain.linearRampToValueAtTime(1, _audioCtx.currentTime + crossfadeDur);
+    // Hand the role over to the element that already holds this song, instead
+    // of loading the same file again on the element that is currently playing.
+    var fade     = natural ? crossfadeDur : MANUAL_FADE;
+    var outgoing = audio;
+    var outGain  = _gainMain;   // the gain the outgoing element plays through
+
+    _promotePreload();
+
+    // This acts on the incoming element's gain, which rests at 0 — so it has
+    // to run after the swap, or the song starts and stays silent.
+    if (prepareAudioOutput(fade > 0)) {
+      var t0 = _audioCtx.currentTime;
+      _gainMain.gain.cancelScheduledValues(t0);
+      _gainMain.gain.setValueAtTime(0, t0);
+      _gainMain.gain.linearRampToValueAtTime(1, t0 + fade);
+      if (outGain) {
+        // The outgoing element is still playing, so it can be faded out rather
+        // than cut off mid-note. A track ending on its own now fades on both
+        // sides, which is what the crossfade setting always claimed to do.
+        outGain.gain.cancelScheduledValues(t0);
+        outGain.gain.setValueAtTime(outGain.gain.value, t0);
+        outGain.gain.linearRampToValueAtTime(0, t0 + fade);
+      }
+      _retireElement(outgoing, fade);
+    } else {
+      _retireElement(outgoing, 0);
     }
-    audio.src = savedUrl;
+
+    // Loaded but never played, so it should be at the start already. Seeking an
+    // element that is not ready throws, and it is at 0 in that case anyway.
+    try { if (audio.currentTime > 0.05) audio.currentTime = 0; } catch (e) {}
     audio.playbackRate = playbackRate;
     audio.play().catch(function(err) { _playRejected(err); });
     loadCurrentSongArt(song);
@@ -7414,30 +7450,20 @@ function handleNext() {
     if (showNowPlaying) renderNowPlaying();
     else render();
     flushPendingTagWrites(); // gapless handoff skips playSong, so flush here too
-    // The handoff consumes the preload, and before v1.9.38 nothing re-armed it
-    // until a timeupdate found the new track past 4 seconds — which flicking
-    // never reaches, so every press after the first opened a file cold.
+    // The handoff consumes the preload, so the song after this one has to be
+    // armed again. While a fade is running, the element that would do that
+    // loading is the one still fading out, and assigning src to it would cut
+    // the fade short — so the re-arm waits for the fade to finish.
     //
-    // v1.9.38 re-armed it right here, on the reasoning that the track now
-    // playing came out of the preload and was therefore already buffered, so
-    // nothing would compete. That reasoning was wrong. `audio.src = savedUrl`
-    // above is an assignment to the MAIN element, and assigning src always
-    // starts a fresh load — the preloaded copy lives in a different element
-    // and is not handed over. So the skip opened two files at once through
-    // the local server, and the main thread carried both. The audio itself
-    // rides a separate thread and played on, while the seek bar and the
-    // counter sat still for three or four seconds until the main thread came
-    // up for air. Reported exactly that way: "I hear it but the seconds don't
-    // move."
-    //
-    // Measured both ways with a file that costs real time to open: the counter
-    // first moved at 286ms fetching the next immediately against 263ms waiting
-    // for canplay, and the longest main-thread gap was 17ms against 22ms. The
-    // concurrent read is not what freezes the display, so this stays as it is
-    // — flicking is served warm — and the reasoning above is corrected rather
-    // than the behaviour changed. Whether an Android content:// read through
-    // the local server behaves like an HTTP one here is NOT established.
-    maybePreloadNext();
+    // (v1.9.38 re-armed here on the reasoning that the new track "came out of
+    // the preload and was already buffered". That was wrong: the old code
+    // assigned the preloaded URL to the main element, which always starts a
+    // fresh load, so the buffered copy was discarded every time. Measuring it
+    // on a desktop showed no difference because a local file costs nothing to
+    // reopen — the one place the cost does not exist. The handoff above is the
+    // fix for that.)
+    if (fade > 0) setTimeout(maybePreloadNext, fade * 1000 + 80);
+    else maybePreloadNext();
   } else {
     playSong(song, queue);
   }
@@ -7461,7 +7487,7 @@ function handlePrev() {
   playSong(queue[idx <= 0 ? queue.length - 1 : idx - 1], queue);
 }
 
-audio.addEventListener('timeupdate', function() {
+function _onAudioTimeUpdate() {
   currentTime = audio.currentTime;
   // A track advancing through a suspended context is the silent-playback state.
   // Catching it here means it recovers on its own within a second, whatever
@@ -7489,27 +7515,32 @@ audio.addEventListener('timeupdate', function() {
     try { navigator.mediaSession.setPositionState({ duration: duration, playbackRate: playbackRate, position: Math.min(currentTime, duration) }); } catch(e) {}
   }
   updateMiniPlayer();
-});
-audio.addEventListener('loadedmetadata', function() {
+}
+
+function _onAudioLoadedMetadata() {
   duration = audio.duration;
   if (_npSeekEl) _npSeekEl.max = duration || 0;
   if (currentSong && (!currentSong.dur || currentSong.dur < 1)) {
     currentSong.dur = audio.duration;
     saveLibraryLater();
   }
-});
-audio.addEventListener('ended', handleNext);
+}
+
+// The only track change the user did not ask for. Everything else that reaches
+// handleNext is a press, and a press should not be faded in.
+function _onAudioEnded() { handleNext({ natural: true }); }
 
 // Sync UI when the OS changes playback state externally — phone call interruption,
 // Bluetooth disconnect, headphone unplug, media-session notification button, etc.
-audio.addEventListener('play', function() {
+function _onAudioPlay() {
   if (isPlaying) return; // already handled by our own code
   _systemPaused = false;
   watchForResume(false); // playing again — nothing left to wait for
   isPlaying = true;
   syncPlaybackUI();
-});
-audio.addEventListener('pause', function() {
+}
+
+function _onAudioPause() {
   var wasOurs = _ourPause;
   _ourPause = false; // always clear first — was never cleared when user paused (isPlaying=false already)
   if (!isPlaying) return; // user-pause: togglePlay already set isPlaying=false, nothing left to do
@@ -7519,7 +7550,8 @@ audio.addEventListener('pause', function() {
   }
   isPlaying = false;
   syncPlaybackUI();
-});
+}
+
 /**
  * The same file, asked for by its real path instead of its content URI.
  *
@@ -7579,7 +7611,7 @@ function _nextPlaybackUrl(song) {
   return '';
 }
 
-audio.addEventListener('error', function() {
+function _onAudioError() {
   if (!currentSong) return;
   isPlaying = false;
   syncPlaybackUI();
@@ -7598,7 +7630,76 @@ audio.addEventListener('error', function() {
   }
 
   reportUnplayable(currentSong);
-});
+}
+
+// ─── Which element is "the" player, and handing over between them ─────────
+//
+// Two <audio> elements exist: the one you hear, and one quietly loading the
+// song after it. Both are wired into the equaliser chain by initAudioCtx, so
+// either is able to be the one that plays.
+//
+// Handing over used to mean taking the *address* out of the loaded element and
+// assigning it to the playing one. Assigning src always starts a fresh load, so
+// everything the preload had fetched was thrown away and the same file was read
+// again from the beginning. On a desktop that costs nothing, which is why it
+// measured as no difference and survived review; on a phone, where a song
+// arrives through the local server from storage, it is the whole delay — both
+// the wait on Next and the seconds before the seek bar knows the length.
+//
+// The elements swap roles instead. The loaded one becomes the player and simply
+// starts; the one that was playing becomes the loader for the song after it.
+// Nothing is fetched twice. The listeners move with the role, which is why they
+// are named above rather than written inline.
+var _AUDIO_EVENTS = [
+  ['timeupdate',     _onAudioTimeUpdate],
+  ['loadedmetadata', _onAudioLoadedMetadata],
+  ['ended',          _onAudioEnded],
+  ['play',           _onAudioPlay],
+  ['pause',          _onAudioPause],
+  ['error',          _onAudioError]
+];
+function _bindAudioEvents(el) {
+  for (var i = 0; i < _AUDIO_EVENTS.length; i++) el.addEventListener(_AUDIO_EVENTS[i][0], _AUDIO_EVENTS[i][1]);
+}
+function _unbindAudioEvents(el) {
+  for (var i = 0; i < _AUDIO_EVENTS.length; i++) el.removeEventListener(_AUDIO_EVENTS[i][0], _AUDIO_EVENTS[i][1]);
+}
+_bindAudioEvents(audio);
+
+/**
+ * Make the preloaded element the one that plays.
+ *
+ * Swaps the element references together with the Web Audio source and gain
+ * that belong to each, and moves the listeners across. After this `audio` is
+ * the element holding the song about to play, and `audioPreload` is the one
+ * that was playing a moment ago — still playing, deliberately, so the caller
+ * can fade it out rather than cut it off.
+ */
+function _promotePreload() {
+  _unbindAudioEvents(audio);
+  // An arm-on-canplay belongs to the element it was set on, not to the role.
+  audio.removeEventListener('canplay', _armPreloadNow);
+  clearTimeout(_preloadArmTimer);
+
+  var el = audio;    audio     = audioPreload; audioPreload = el;
+  var sn = _srcMain; _srcMain  = _srcPre;      _srcPre      = sn;
+  var gn = _gainMain; _gainMain = _gainPre;    _gainPre     = gn;
+
+  _bindAudioEvents(audio);
+}
+
+/**
+ * Stop an element that has handed over, once its fade has finished.
+ *
+ * The element is passed in rather than looked up, because flicking quickly
+ * can swap again before this runs: what must be stopped is the element that
+ * was retired, not whichever one happens to be current when the timer fires.
+ */
+function _retireElement(el, afterSecs) {
+  if (!el) return;
+  if (afterSecs > 0) setTimeout(function() { try { el.pause(); } catch (e) {} }, afterSecs * 1000 + 60);
+  else { try { el.pause(); } catch (e) {} }
+}
 
 // Say *why* a file won't play instead of just that it won't. A byte count at or
 // near zero means the download never finished, so the file is truncated rather
