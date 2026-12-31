@@ -7286,6 +7286,7 @@ function playSong(song, songList) {
   currentTime = 0;
   duration = song.dur || 0;
   if (ensureSongUrl(song)) {
+    _diagStart(false, audioPreload.readyState);
     isPlaying = true;
     if (prepareAudioOutput(crossfadeDur > 0)) {
       _gainMain.gain.cancelScheduledValues(_audioCtx.currentTime);
@@ -7377,6 +7378,7 @@ function handleNext() {
   // guard — see the note there. The queue is already shuffled, so the buffered
   // song is the right one in both modes.
   if (preloadedSong && preloadedSong.id === song.id && preloadedUrl) {
+    _diagStart(true, audioPreload.readyState);
     var savedUrl = preloadedUrl;
     preloadedUrl = '';
     preloadedSong = null;
@@ -7463,6 +7465,7 @@ function handlePrev() {
 
 audio.addEventListener('timeupdate', function() {
   currentTime = audio.currentTime;
+  if (_diag.on && currentTime > 0) _diagMark('move');
   // A track advancing through a suspended context is the silent-playback state.
   // Catching it here means it recovers on its own within a second, whatever
   // suspended it, instead of waiting to be noticed and restarted.
@@ -7491,6 +7494,7 @@ audio.addEventListener('timeupdate', function() {
   updateMiniPlayer();
 });
 audio.addEventListener('loadedmetadata', function() {
+  _diagMark('meta');          // the seek bar becomes usable here
   duration = audio.duration;
   if (_npSeekEl) _npSeekEl.max = duration || 0;
   if (currentSong && (!currentSong.dur || currentSong.dur < 1)) {
@@ -10920,6 +10924,10 @@ function showAppQrModal(url) {
 }
 
 document.getElementById('rateAppBtn').onclick = showRateSheet;
+(function() {
+  var d = document.getElementById('diagBtn');     if (d) d.onclick = showDiagSheet;
+  var f = document.getElementById('drawerFooter'); if (f) f.onclick = _diagUnlockTap;
+})();
 document.getElementById('shareAppBtn').onclick = showShareAppSheet;
 
 document.getElementById('clearLibBtn').onclick = function() {
@@ -11281,6 +11289,136 @@ function _versionCodeFromTag(tag) {
   var m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec((tag || '').trim());
   if (!m) return null;
   return (+m[1]) * 10000 + (+m[2]) * 100 + (+m[3]);
+}
+
+
+// ─── Playback diagnostics ─────────────────────────────────────────────────
+//
+// Two attempts at "skipping isn't instant" have now been judged on a desktop,
+// and both read the opposite of the truth on a phone: reopening a local file
+// here costs nothing, so the delay being hunted does not exist in the one
+// place it was being measured. v1.9.40 shipped on such a measurement and made
+// the freeze worse.
+//
+// So this measures on the device instead. It is off until switched on, costs
+// one boolean test per timeupdate while off, and records only timings —
+// never a filename, a path, a tag, or anything about the library.
+var _diag = { on: false, runs: [], cur: null, obs: null, worst: 0, unlock: 0 };
+
+// Begin timing one track change. `hit` is whether the preload had the song
+// ready; `pre` is how loaded that preloaded file was (0 = nothing, 4 = all).
+function _diagStart(hit, pre) {
+  if (!_diag.on) return;
+  // A change that starts before the last one finished never got going. That
+  // is worth keeping rather than discarding — it is the symptom itself.
+  if (_diag.cur) { _diag.cur.block = Math.round(_diag.worst); _diag.cur.cut = true; _diagPush(_diag.cur); }
+  _diag.cur = { t0: performance.now(), hit: !!hit, pre: pre, meta: null, can: null, move: null, block: 0, cut: false };
+  _diag.worst = 0;
+}
+
+function _diagPush(run) {
+  _diag.runs.push(run);
+  if (_diag.runs.length > 80) _diag.runs.shift();
+}
+
+// meta = the duration is known, which is the moment the seek bar becomes
+// usable. can = enough has arrived to play. move = the counter actually
+// moved, which is what "it's going" looks like from the outside.
+function _diagMark(key) {
+  var c = _diag.cur;
+  if (!c || c[key] != null) return;
+  c[key] = Math.round(performance.now() - c.t0);
+  if (key === 'move') { c.block = Math.round(_diag.worst); _diagPush(c); _diag.cur = null; }
+}
+
+function _diagCanPlay() { _diagMark('can'); }
+
+function _diagAttach() {
+  try {
+    _diag.obs = new PerformanceObserver(function(list) {
+      var es = list.getEntries();
+      for (var i = 0; i < es.length; i++) if (es[i].duration > _diag.worst) _diag.worst = es[i].duration;
+    });
+    _diag.obs.observe({ entryTypes: ['longtask'] });
+  } catch (e) { _diag.obs = null; }
+  audio.addEventListener('canplay', _diagCanPlay);
+}
+
+function _diagDetach() {
+  if (_diag.obs) { try { _diag.obs.disconnect(); } catch (e) {} _diag.obs = null; }
+  audio.removeEventListener('canplay', _diagCanPlay);
+}
+
+function _diagMedian(nums) {
+  var v = nums.filter(function(n) { return n != null; }).sort(function(a, b) { return a - b; });
+  if (!v.length) return '-';
+  return v[Math.floor(v.length / 2)];
+}
+
+function _diagReport() {
+  var r = _diag.runs;
+  if (!r.length) return 'No track changes recorded yet.';
+  var ver = (_appVersion && _appVersion.versionName) ? 'v' + _appVersion.versionName : '?';
+  var L = [];
+  L.push('My Music ' + ver + ' - playback timings (ms)');
+  L.push('changes recorded: ' + r.length);
+  L.push('');
+  L.push('seekbar = duration known, playable = enough arrived,');
+  L.push('moving  = counter moved, freeze = longest screen stall');
+  L.push('');
+  L.push(' #  pre rdy  seekbar  playable  moving  freeze');
+  for (var i = 0; i < r.length; i++) {
+    var x = r[i];
+    L.push(
+      String(i + 1).padStart(2) + '  ' +
+      (x.hit ? 'yes' : ' no') + '  ' + String(x.pre == null ? '-' : x.pre).padStart(1) + '  ' +
+      String(x.meta == null ? '-' : x.meta).padStart(7) + '  ' +
+      String(x.can  == null ? '-' : x.can ).padStart(8) + '  ' +
+      String(x.move == null ? '-' : x.move).padStart(6) + '  ' +
+      String(x.block).padStart(6) + (x.cut ? '   (cut short)' : ''));
+  }
+  L.push('');
+  L.push('median  seekbar ' + _diagMedian(r.map(function(x) { return x.meta; }))
+       + '  playable ' + _diagMedian(r.map(function(x) { return x.can; }))
+       + '  moving '   + _diagMedian(r.map(function(x) { return x.move; }))
+       + '  freeze '   + _diagMedian(r.map(function(x) { return x.block; })));
+  var hits = r.filter(function(x) { return x.hit; }).length;
+  L.push('served from the preload: ' + hits + ' of ' + r.length);
+  return L.join('\n');
+}
+
+function showDiagSheet() {
+  toggleDrawer(false);
+  var n = _diag.runs.length;
+  openBottomSheet(
+    _sheetHeader('Playback Diagnostics',
+      _diag.on
+        ? 'Recording. Skip through about ten songs the way you normally would, '
+          + 'then come back here and copy the results.'
+        : 'This times what happens when a track changes, so the delay can be '
+          + 'measured on your phone instead of guessed at. It records numbers '
+          + 'only \u2014 no song names, no file paths.'),
+    [
+      { icon: _diag.on ? '&#9632;' : '&#9679;',
+        label: _diag.on ? 'Stop recording' : 'Start recording',
+        action: function() {
+          _diag.on = !_diag.on;
+          if (_diag.on) { _diag.runs = []; _diag.cur = null; _diag.worst = 0; _diagAttach(); }
+          else _diagDetach();
+          showToast(_diag.on ? 'Recording \u2014 now skip through some songs' : 'Stopped');
+        } },
+      { icon: '&#128203;', label: 'Copy results' + (n ? ' (' + n + ')' : ''),
+        action: function() { _copyText(_diagReport()); } },
+    ]);
+}
+
+// Hidden on purpose: this is a tool for chasing one bug, not a feature. Five
+// taps on the version line in the menu reveals it.
+function _diagUnlockTap() {
+  if (++_diag.unlock < 5) return;
+  _diag.unlock = 0;
+  var b = document.getElementById('diagBtn');
+  if (b) { b.classList.remove('hidden'); showToast('Playback Diagnostics added to this menu'); }
 }
 
 function _showAppVersion() {

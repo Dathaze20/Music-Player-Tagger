@@ -7,6 +7,25 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.42
+
+- **A way to measure the skip delay on the phone it actually happens on.**
+  Twice now a fix for slow skipping has been judged on a desktop computer and
+  come out backwards, because a desktop opens a file instantly and the delay
+  being chased does not exist there. One of those attempts shipped and made
+  things worse.
+
+  So the app can now time it itself. Tap the version line at the bottom of the
+  menu five times and a **Playback Diagnostics** row appears. Start recording,
+  skip through ten or so songs the way you normally would, then come back and
+  copy the results. It records how long each track change takes to become
+  playable, when the seek bar learns the length of the song, when the counter
+  starts moving, and the longest the screen was stuck — numbers only, no song
+  names and no file paths.
+
+  Nothing about playback changed in this release. Recording is off until
+  switched on, and while off it costs one yes-or-no check per screen update.
+
 ## v1.9.41
 
 - **Rolled back the playback change in v1.9.40.** The handoff rewritten in
