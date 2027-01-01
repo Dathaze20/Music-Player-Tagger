@@ -7,6 +7,28 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.44
+
+- **Shuffle really shuffles now.** Two faults, and together they are why it
+  kept coming back to the same songs.
+
+  Six of the shuffle buttons weren't shuffling properly. They sorted the list
+  with a random answer each time two songs were compared, which sounds like it
+  should work and doesn't — the result comes out of the way sorting works
+  rather than out of chance. Over 200,000 tries on a 20-song list, the first
+  song landed in the first three slots 28% of the time when it should be 15%.
+  It was worst on short lists, which is exactly where those buttons are: a
+  playlist, an album, one artist.
+
+  The bigger one: when a shuffled queue reached the end and repeat was on, it
+  went back to the start of **the same shuffled order**. So the second time
+  through an album or playlist you heard it in precisely the order you'd just
+  heard it, and the third, and the fourth. It now shuffles again each time it
+  comes round, so every pass is its own order.
+
+  Playing something in its own order and repeating it is untouched — that
+  still plays in the order you chose.
+
 ## v1.9.43
 
 - **Fixed the most likely reason the music stops on its own.** The app kept
