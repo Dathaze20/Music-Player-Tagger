@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, master, claude/music-player-auto-tagging-pksz9t]
+    branches: [main, master, claude/music-player-auto-tagging-pksz9t, claude/native-playback]
   workflow_dispatch:
 
 jobs:
@@ -87,12 +87,20 @@ jobs:
       - name: Build release APK + AAB
         run: |
           set -o pipefail
-          cd android && ./gradlew assembleRelease bundleRelease --no-daemon 2>&1 | tee ../gradle-build.log
+          cd android && ./gradlew assembleStandardRelease bundleStandardRelease --no-daemon 2>&1 | tee ../gradle-build.log
 
       - name: Build debug APK
         run: |
           set -o pipefail
-          cd android && ./gradlew assembleDebug --no-daemon 2>&1 | tee -a ../gradle-build.log
+          cd android && ./gradlew assembleStandardDebug --no-daemon 2>&1 | tee -a ../gradle-build.log
+
+      # The side-by-side build: its own application id, so it installs next to
+      # the real app instead of over it. Built here rather than released,
+      # because it is for trying out and not for anyone to rely on.
+      - name: Build the side-by-side test APK
+        run: |
+          set -o pipefail
+          cd android && ./gradlew assembleNativeaudioRelease --no-daemon 2>&1 | tee -a ../gradle-build.log
 
       - name: Upload build log on failure
         if: failure()
@@ -105,14 +113,22 @@ jobs:
       - name: Verify builds
         run: |
           find android/app/build/outputs -name "*.apk" -o -name "*.aab" 2>/dev/null | sort
-          APK=android/app/build/outputs/apk/release/app-release.apk
+          APK=android/app/build/outputs/apk/standard/release/app-standard-release.apk
           [ -f "$APK" ] && echo "Release APK: $(du -sh $APK)" || echo "No release APK (no keystore secrets set)"
 
       - name: Upload Release APK (install on phone)
         uses: actions/upload-artifact@v4
         with:
           name: MyMusic-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: android/app/build/outputs/apk/standard/release/app-standard-release.apk
+          retention-days: 90
+          if-no-files-found: warn
+
+      - name: Upload the side-by-side test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyMusic-Native-test-apk
+          path: android/app/build/outputs/apk/nativeaudio/release/app-nativeaudio-release.apk
           retention-days: 90
           if-no-files-found: warn
 
@@ -120,7 +136,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MyMusic-release-aab
-          path: android/app/build/outputs/bundle/release/app-release.aab
+          path: android/app/build/outputs/bundle/standardRelease/app-standard-release.aab
           retention-days: 90
           if-no-files-found: warn
 
