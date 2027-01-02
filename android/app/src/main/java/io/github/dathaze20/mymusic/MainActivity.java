@@ -38,6 +38,7 @@ public class MainActivity extends BridgeActivity {
 
         surviveWebViewCrashes();
         applyFullScreen(getResources().getConfiguration());
+        live = new java.lang.ref.WeakReference<MainActivity>(this);
 
         // A spoken request can be what started the app.
         handleVoiceIntent(getIntent());
@@ -203,6 +204,38 @@ public class MainActivity extends BridgeActivity {
      * page that is already up means a request does not sit unnoticed until
      * the next launch.
      */
+    /**
+     * The live activity, so code with no activity of its own can reach the
+     * page. Weak, because holding an activity strongly from a static field
+     * leaks the whole screen for as long as the process lives.
+     */
+    private static java.lang.ref.WeakReference<MainActivity> live =
+        new java.lang.ref.WeakReference<MainActivity>(null);
+
+    /**
+     * Tell the page a spoken request is waiting, from anywhere.
+     *
+     * The media browser service parks the words and calls this instead of
+     * playing them itself whenever a page exists, because the page can do it
+     * properly. Does nothing when there is no page, which is the case the
+     * service handles on its own.
+     */
+    static void nudgeVoice() {
+        final MainActivity a = live.get();
+        if (a == null) return;
+        try {
+            if (a.getBridge() == null || a.getBridge().getWebView() == null) return;
+            a.getBridge().getWebView().post(new Runnable() {
+                @Override public void run() {
+                    try {
+                        a.getBridge().getWebView().evaluateJavascript(
+                            "document.dispatchEvent(new Event('mymusicVoiceSearch'));", null);
+                    } catch (Exception ignored) {}
+                }
+            });
+        } catch (Exception ignored) {}
+    }
+
     private void handleVoiceIntent(Intent intent) {
         String query = VoiceSearch.queryOf(intent);
         if (query == null) return;

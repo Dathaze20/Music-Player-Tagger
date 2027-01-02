@@ -65,6 +65,37 @@ public class NativeAudioPlugin extends Plugin {
     }
 
     /**
+     * The one player, for code outside the WebView that needs to start sound
+     * with no page in existence -- a spoken request arriving at the media
+     * browser service while the app is closed.
+     *
+     * It creates the player if there is not one yet, which is the whole
+     * point: on a cold voice request there is no plugin, no activity and no
+     * WebView, and something still has to play. A page opening later attaches
+     * to this same instance and finds the music already going.
+     */
+    public static synchronized NativePlayer sharedPlayer(android.content.Context ctx) {
+        return player(ctx);
+    }
+
+    /**
+     * Whether a page is attached and able to act on a spoken request itself.
+     *
+     * When one is, it should: the page knows the edited names, the
+     * favourites and the play counts, and owns the queue. The media browser
+     * service checks this before touching the player, so the two never drive
+     * it at once.
+     */
+    public static synchronized boolean pageAttached() {
+        return shared != null && shared.hasListener();
+    }
+
+    /** What is loaded, for a page working out what it has walked in on. */
+    public static synchronized String engagedUri() {
+        return shared == null ? null : shared.getUri();
+    }
+
+    /**
      * This instance's own listener, kept so that going away can be told apart
      * from having been replaced. See handleOnDestroy.
      */

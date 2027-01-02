@@ -165,7 +165,7 @@ public class NativePlayer {
             if (!durationSent) reportDuration();
             if (pos != lastTimeSent) {
                 lastTimeSent = pos;
-                Events e = events;
+                Events e = listener();
                 if (e != null) e.onTime(pos);
             }
             if (player.isPlaying()) main.postDelayed(this, TICK_MS);
@@ -180,10 +180,44 @@ public class NativePlayer {
 
     /** Whether a file has been handed to this player. */
     public boolean hasSource() { return hasSource; }
+
+    /** The file that is loaded, or null. */
+    public String getUri() { return currentUri; }
+
+    /** Whether a page is listening, as opposed to only the fallback. */
+    public boolean hasListener() { return events != null; }
     private volatile boolean hasSource = false;
+
+    /**
+     * What is loaded, so a page arriving after the fact can work out which
+     * song is already playing and show it instead of showing nothing. The
+     * player outliving the WebView is the point of this class; until now
+     * nothing recorded WHAT it was outliving it with.
+     */
+    private volatile String currentUri = null;
 
     /** Attach the current listener, or pass null when it goes away. */
     public void setEvents(Events e) { this.events = e; }
+
+    /**
+     * Where reports go when no page is listening.
+     *
+     * The media browser service plays with the app closed, and something has
+     * to start the next song when one finishes -- normally the page, which
+     * does not exist. It cannot simply be a second listener: when the app
+     * does come up, both would advance the queue and every track would be
+     * skipped. So this one is consulted ONLY while `events` is null, and
+     * falls silent the moment a page attaches and takes over.
+     */
+    private volatile Events fallback;
+
+    public void setFallbackEvents(Events e) { this.fallback = e; }
+
+    /** The listener that should hear about this, or null. */
+    private Events listener() {
+        Events e = events;
+        return e != null ? e : fallback;
+    }
 
     /**
      * Clear the listener only if it is still the one given.
@@ -246,12 +280,12 @@ public class NativePlayer {
             @Override public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
                     reportDuration();
-                    Events e = events;
+                    Events e = listener();
                     if (e != null) e.onReady();
                 } else if (state == Player.STATE_ENDED) {
                     cachedPlaying = false;
                     stopTicking();
-                    Events e2 = events;
+                    Events e2 = listener();
                     if (e2 != null) e2.onEnded();
                 }
             }
@@ -265,7 +299,7 @@ public class NativePlayer {
                     startFadeIn(pendingFadeSeconds);
                 }
                 if (isPlaying) startTicking(); else stopTicking();
-                Events e = events;
+                Events e = listener();
                 if (e != null) e.onPlayingChanged(isPlaying);
             }
 
@@ -276,7 +310,7 @@ public class NativePlayer {
                 // that mean something to somebody looking at their phone.
                 String msg = error.getErrorCodeName();
                 Log.w(TAG, "playback error: " + msg, error);
-                Events e = events;
+                Events e = listener();
                 if (e != null) e.onError(msg);
             }
         });
@@ -290,7 +324,7 @@ public class NativePlayer {
         if (d == C.TIME_UNSET || d <= 0) return;
         durationSent = true;
         cachedDuration = d / 1000.0;
-        Events e = events;
+        Events e = listener();
         if (e != null) e.onDuration(cachedDuration);
     }
 
@@ -338,6 +372,7 @@ public class NativePlayer {
             p.setMediaItem(MediaItem.fromUri(Uri.parse(uri)));
             p.prepare();
             hasSource = true;
+            currentUri = uri;
             // Silent from here until it starts, so the fade has something to
             // come up from. Without this the first instant of the track is at
             // full volume before the ramp takes hold.
@@ -372,7 +407,7 @@ public class NativePlayer {
         // complaints this engine is for.
         cachedPosition = seconds;
         lastTimeSent = seconds;
-        Events e = events;
+        Events e = listener();
         if (e != null) e.onTime(seconds);
         onMain(new Runnable() { @Override public void run() {
             if (player != null) player.seekTo((long) (seconds * 1000));

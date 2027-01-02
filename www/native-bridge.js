@@ -374,6 +374,16 @@ var NativeBridge = (function() {
     return plugin.fileAbort({ token: token }).catch(function() {});
   }
 
+  // What the Android player already has loaded, or ''. Used once at startup
+  // to tell walking in on music from starting it again.
+  function getEngagedUri() {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.getEngagedUri) return Promise.resolve('');
+    return plugin.getEngagedUri()
+      .then(function(r) { return (r && r.uri) || ''; })
+      .catch(function() { return ''; });
+  }
+
   // Ask Android to listen and hand back what it heard. Resolves with
   // heard:false where there is no recogniser, rather than throwing.
   function listen(prompt) {
@@ -575,6 +585,7 @@ var NativeBridge = (function() {
            fileEnd: fileEnd, fileAbort: fileAbort,
            getAppVersion: getAppVersion, openExternal: openExternal,
            getLastWebViewCrash: getLastWebViewCrash, listen: listen,
+           getEngagedUri: getEngagedUri,
            // The package name Android knows Chrome by, so callers naming it do
            // not each spell it out and drift apart.
            CHROME: 'com.android.chrome',

@@ -294,13 +294,19 @@ describe('the native side', () => {
     expect(JAVA('MusicBrowserService.java')).toMatch(/session\.release\(\)/);
   });
 
-  it('opens the app, because playback lives in the WebView', () => {
+  it('plays, rather than trying to open a window', () => {
+    // It used to call startActivity from the service. Android 10 blocks a
+    // background service from opening a window, so it failed silently on
+    // every phone sold since 2019 and the assistant reported an error it
+    // could not explain. Google's guidance: never launch an activity here.
     const svc = JAVA('MusicBrowserService.java');
-    expect(svc).toMatch(/onPlayFromSearch[\s\S]{0,200}VoiceSearch\.openAppWith/);
+    expect(svc).toMatch(/onPlayFromSearch[\s\S]{0,200}playSpoken\(query\)/);
+    expect(svc).not.toMatch(/startActivity/);
+    expect(JAVA('VoiceSearch.java')).not.toMatch(/ctx\.startActivity/);
   });
 
   it('treats a nameless "play" as a request, not as nothing', () => {
-    expect(JAVA('MusicBrowserService.java')).toMatch(/onPlay\(\)[\s\S]{0,200}openAppWith\(getApplicationContext\(\), ""\)/);
+    expect(JAVA('MusicBrowserService.java')).toMatch(/onPlay\(\)[\s\S]{0,200}playSpoken\(""\)/);
   });
 
   it('parks the words instead of pushing them at a page that may not exist', () => {
@@ -362,7 +368,8 @@ describe('the session says what it can do', () => {
   const play = () => JAVA('PlaybackService.java');
 
   it('advertises play-from-search before any command can arrive', () => {
-    expect(svc()).toMatch(/setPlaybackState[\s\S]{0,400}ACTION_PLAY_FROM_SEARCH/);
+    expect(svc()).toMatch(/ACTIONS\s*=[\s\S]{0,400}ACTION_PLAY_FROM_SEARCH/);
+    expect(svc()).toMatch(/setPlaybackState[\s\S]{0,200}setActions\(ACTIONS\)/);
     // set in onCreate, not when something starts playing — there is no
     // playback in this service to wait for
     const create = svc().slice(svc().indexOf('public void onCreate'), svc().indexOf('public void onDestroy'));
@@ -415,5 +422,109 @@ describe('the session says what it can do', () => {
     const branch = JAVA('MediaStorePlugin.java');
     const i = branch.indexOf('ACTION_VOICE_SEARCH.equals(action)');
     expect(branch.slice(i, i + 600)).not.toMatch(/getStringExtra/);
+  });
+});
+
+describe('finding the song with the app closed', () => {
+  const vl  = () => JAVA('VoiceLibrary.java');
+  const svc = () => JAVA('MusicBrowserService.java');
+
+  it('asks MediaStore rather than keeping its own copy of the library', () => {
+    // Holding fifteen thousand songs to answer one spoken question is a lot
+    // of memory, and Android already keeps exactly that index -- built from
+    // the same files and read by the library scan.
+    expect(vl()).toMatch(/MediaStore\.Audio\.Media/);
+    expect(vl()).not.toMatch(/SharedPreferences|writeToFile|FileOutputStream/);
+  });
+
+  it('reads an artist name as the artist, not as a song that shares it', () => {
+    // "play Stack Bundles" means the catalogue, not one track. Getting the
+    // order backwards plays a single song when an artist was asked for.
+    const body = vl();
+    const a = body.indexOf('ARTIST + " LIKE ?"');
+    const b = body.indexOf('ALBUM + " LIKE ?"');
+    const c = body.indexOf('TITLE + " LIKE ?"');
+    expect(a).toBeGreaterThan(0);
+    expect(a).toBeLessThan(b);
+    expect(b).toBeLessThan(c);
+  });
+
+  it('ignores case, because an assistant capitalises how it likes', () => {
+    // LIKE without wildcards is an exact match that ignores case; "=" does not.
+    expect(vl()).not.toMatch(/ARTIST \+ " = \?"/);
+    expect(vl()).toMatch(/ARTIST \+ " LIKE \?"/);
+  });
+
+  it('never queues ringtones or voice recordings', () => {
+    expect(vl()).toMatch(/IS_MUSIC \+ " != 0"/);
+  });
+
+  it('binds the spoken words instead of pasting them into the query', () => {
+    // A spoken phrase is outside text, and one with a quote in it would
+    // otherwise break the query or worse.
+    expect(vl()).toMatch(/new String\[\]\{ q \}/);
+    expect(vl()).not.toMatch(/"\s*\+\s*q\s*\+\s*"'/);
+  });
+
+  it('bounds how much one spoken request can queue', () => {
+    expect(vl()).toMatch(/LIMIT = \d+/);
+    expect(vl()).toMatch(/out\.tracks\.size\(\) < LIMIT/);
+  });
+
+  it('plays an album in its own order', () => {
+    expect(vl()).toMatch(/ALBUM \+ " LIKE \?"[\s\S]{0,200}MediaStore\.Audio\.Media\.TRACK/);
+  });
+
+  it('says so rather than going quiet when nothing matches', () => {
+    // A controller waiting on a song that is never coming just hangs.
+    expect(svc()).toMatch(/if \(!found\.any\(\)\)[\s\S]{0,200}STATE_ERROR/);
+  });
+});
+
+describe('who drives the queue', () => {
+  const svc = () => JAVA('MusicBrowserService.java');
+
+  it('leaves it to the page whenever there is one', () => {
+    // The page knows the edited names, the favourites and the play counts.
+    expect(svc()).toMatch(/if \(NativeAudioPlugin\.pageAttached\(\)\)[\s\S]{0,120}return;/);
+  });
+
+  it('advances only through a listener a page switches off', () => {
+    // Both advancing would skip every other track.
+    expect(svc()).toMatch(/setFallbackEvents/);
+    const np = JAVA('NativePlayer.java');
+    expect(np).toMatch(/return e != null \? e : fallback;/);
+  });
+
+  it('tells the assistant it worked, which is what was missing', () => {
+    expect(svc()).toMatch(/setState\(PlaybackState\.STATE_PLAYING/);
+  });
+
+  it('shows a notification, or Android stops the audio', () => {
+    // Background audio with nothing in the shade is a foreground service
+    // violation.
+    expect(svc()).toMatch(/PlaybackService\.ACTION_UPDATE/);
+    expect(svc()).toMatch(/startForegroundService/);
+  });
+});
+
+describe('walking in on music that is already playing', () => {
+  it('adopts the song instead of starting it again', () => {
+    // Opening the app after a spoken request, or coming back from a crashed
+    // WebView, used to show an empty Now Playing over audible music -- and
+    // reaching that song restarted it.
+    expect(SRC).toMatch(/if \(_adoptPlaying\(song\)\) \{/);
+    expect(SRC).toMatch(/_adoptUri = '';\s+\/\/ once, for this song only/);
+  });
+
+  it('never adopts over something the person started here', () => {
+    expect(SRC).toMatch(/if \(uri && !currentSong\) _adoptUri = uri;/);
+  });
+
+  it('checks before the voice pickup, so the queue rebuild does not restart it', () => {
+    const i = SRC.indexOf('_checkAlreadyPlaying();');
+    const j = SRC.indexOf('setTimeout(checkPendingVoiceSearch');
+    expect(i).toBeGreaterThan(0);
+    expect(i).toBeLessThan(j);
   });
 });
