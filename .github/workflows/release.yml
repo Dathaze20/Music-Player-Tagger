@@ -122,12 +122,14 @@ jobs:
           APP_VERSION_CODE: ${{ steps.ver.outputs.code }}
         run: |
           set -o pipefail
-          cd android && ./gradlew assembleRelease bundleRelease --no-daemon
+          # Named flavours mean plain assembleRelease would build the
+          # side-by-side test app as well, which has no business in a release.
+          cd android && ./gradlew assembleStandardRelease bundleStandardRelease --no-daemon
 
       # Refuse to publish anything that did not actually get signed.
       - name: Confirm the APK is signed
         run: |
-          APK=android/app/build/outputs/apk/release/app-release.apk
+          APK=android/app/build/outputs/apk/standard/release/app-standard-release.apk
           if [ ! -f "$APK" ]; then
             echo "::error::No signed APK was produced."
             exit 1
@@ -136,7 +138,7 @@ jobs:
           "$BT/apksigner" verify --print-certs "$APK" | head -20
           mkdir -p dist
           cp "$APK" "dist/MyMusic-${{ steps.ver.outputs.tag }}.apk"
-          cp android/app/build/outputs/bundle/release/app-release.aab \
+          cp android/app/build/outputs/bundle/standardRelease/app-standard-release.aab \
              "dist/MyMusic-${{ steps.ver.outputs.tag }}.aab"
           ls -lh dist
 

@@ -30,7 +30,7 @@ function restore(eq, { gains = [0, 0, 0, 0, 0], xfade = 2, loud = 'off' } = {}) 
     const eqSnap = v => Math.max(-12, Math.min(12, Math.round(v)));
     const applyEqGains = () => { applied.eq++; };
     const applyLoudness = () => { applied.loud++; };
-    const KNOWN = ['off', 'low', 'mid', 'high'];
+    const KNOWN = ['off', 'low', 'medium', 'high'];   // as LOUD_LEVELS has them
     const loudInfo = k => ({ key: KNOWN.indexOf(k) >= 0 ? k : 'off' });
     ${app.slice(start, end)}
     return { eqGains, crossfadeDur, loudLevel, applied, stored };
@@ -60,10 +60,10 @@ describe('what a backup now carries', () => {
 describe('restoring the sound', () => {
 
   it('brings back all three and applies them live', () => {
-    const r = restore({ gains: [3, -2, 0, 4, 1], xfade: 5, loud: 'mid' });
+    const r = restore({ gains: [3, -2, 0, 4, 1], xfade: 5, loud: 'medium' });
     expect(r.eqGains).toEqual([3, -2, 0, 4, 1]);
     expect(r.crossfadeDur).toBe(5);
-    expect(r.loudLevel).toBe('mid');
+    expect(r.loudLevel).toBe('medium');
     expect(r.applied.eq).toBe(1);        // the graph is updated, not just the value
     expect(r.applied.loud).toBe(1);
   });

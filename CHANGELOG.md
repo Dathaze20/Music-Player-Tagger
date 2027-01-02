@@ -7,6 +7,30 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v2.0.0
+
+- **The music is played by Android now, not by a web page.**
+
+  Until today the sound came out of a page inside the app, the same kind of
+  page a website runs in. Android treats those as something it can freeze the
+  moment you look at something else — which is why playback used to get
+  fragile when you switched apps, and why the lock screen did not always keep
+  up with the track.
+
+  It is now Android's own player, held by a background service the system
+  respects. Switching to another app, scanning a code, taking a call: the
+  music keeps going. Skipping between tracks is quicker because there is no
+  web page in the way. The lock screen follows the song properly.
+
+  The equaliser and the volume boost were rebuilt against Android's audio
+  system to match what they did before, note for note — including the three
+  stages of the boost, so loud tracks still do not clip.
+
+- **If anything at all goes wrong, the original is still there.** Menu →
+  Playback Engine → Original. It is unchanged, and it is in the menu in plain
+  sight rather than hidden, because a default you cannot undo is not a safe
+  default. Anyone who had already chosen the original keeps it.
+
 ## v1.9.50
 
 - **The menu icons match the app now.** They were emoji, which Android draws

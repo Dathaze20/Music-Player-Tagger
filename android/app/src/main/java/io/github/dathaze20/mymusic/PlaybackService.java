@@ -221,6 +221,25 @@ public class PlaybackService extends Service {
     }
 
     private void startResumeWatch() {
+        // Not when the Android player is the one playing.
+        //
+        // The note above this method is about the web engine: Chromium paused
+        // on an interruption and only came back when the app was reopened, so
+        // this watches for the interruption ending and says to resume. The
+        // Android player handles audio focus itself and comes back on its own
+        // the moment the focus returns.
+        //
+        // Watching as well would mean two things resuming one song. Worse,
+        // this polls every two seconds, so it can look between the call ending
+        // and the focus coming back -- see nothing playing, decide the speaker
+        // is free, and send a resume into a player that is already resuming.
+        // Which is the start-and-stop-in-one-press this method's own note
+        // warns about, arrived at from the other direction.
+        if (NativeAudioPlugin.isNativeEngaged()) {
+            Log.i(TAG, "resume watch skipped: the Android player handles focus itself");
+            return;
+        }
+
         stopResumeWatch();
         // Without the headphone guard registered there is no way to tell a
         // disconnect from the end of a call, and resuming out loud on the
@@ -261,7 +280,16 @@ public class PlaybackService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // App swiped from recents — audio also stops (WebView dies), so stop service too
+        // App swiped from recents. With the web engine the audio stopped of its
+        // own accord here, because it lived in the WebView and the WebView died
+        // with the task -- so stopping the service was all there was to do.
+        //
+        // The Android player does not die with it. Stopping the service alone
+        // would take the notification away and leave the music playing with
+        // nothing to stop it by, until Android got round to reclaiming the
+        // process. So it is stopped on the way out, which is also what swiping
+        // the app away has always done from the outside.
+        NativeAudioPlugin.releaseShared();
         stopSelf();
     }
 

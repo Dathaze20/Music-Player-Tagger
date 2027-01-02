@@ -1,0 +1,173 @@
+name: Publish Native Test Build
+
+# Builds the side-by-side test app and publishes it as a PRE-RELEASE.
+#
+# Why a pre-release and not an Actions artifact: an artifact is a zip that
+# needs a GitHub account to download and expires, which is awkward on a phone.
+# A release is one tap.
+#
+# Why a pre-release and not a normal one: the in-app updater skips anything
+# marked draft or prerelease —
+#
+#     if (!rel || rel.draft || rel.prerelease) return;
+#
+# — so this cannot be offered to the app people actually use. The tag is also
+# deliberately not of the form v1.2.3, both so it reads as what it is and so it
+# cannot trip the real release workflow, which fires on v* tags.
+#
+# The app it builds carries its own application id, so Android installs it
+# beside the real one rather than over it. Nothing here touches the real app.
+#
+# Fired by a push to this branch whose commit message carries [test-build].
+#
+# Not by hand from the Actions page: GitHub only offers that once a workflow is
+# on the default branch, and this one is deliberately not there -- keeping it
+# off main is part of keeping the test build away from the real app. Not by tag
+# either, which would have been tidier: this session is allowed to push the
+# branch and nothing else.
+#
+# Hence the marker. Every ordinary commit here would otherwise publish a
+# release, and a branch that publishes on every push is a branch nobody can
+# work on.
+on:
+  push:
+    branches: ['claude/native-playback']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  native-test:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[test-build]')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21 (Zulu)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'zulu'
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Patch @capacitor/filesystem kotlin extension collision
+        run: |
+          FILE="node_modules/@capacitor/filesystem/android/build.gradle"
+          sed -i "s/apply plugin: 'kotlin-android'/if (project.extensions.findByName('kotlin') == null) { apply plugin: 'kotlin-android' }/" "$FILE"
+
+      - name: Copy web assets to Android
+        run: |
+          mkdir -p android/app/src/main/assets/public
+          cp -r www/. android/app/src/main/assets/public/
+          cp capacitor.config.json android/app/src/main/assets/capacitor.config.json
+          echo '{"plugins":{}}' > android/app/src/main/assets/capacitor.plugins.json
+          mkdir -p android/app/src/main/res/xml
+          printf "<?xml version='1.0' encoding='utf-8'?>\n<widget version=\"1.0.0\" xmlns=\"http://www.w3.org/ns/widgets\" xmlns:cdv=\"http://cordova.apache.org/ns/1.0\">\n  <access origin=\"*\" />\n</widget>\n" > android/app/src/main/res/xml/config.xml
+
+      - name: Make gradlew executable
+        run: chmod +x android/gradlew
+
+      - name: Create local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+
+      - name: Install Android SDK 36
+        run: |
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-36" "build-tools;36.0.0" 2>/dev/null || true
+
+      # Signed with the same key as the real app. Not for the sake of the
+      # updater, which will never offer this, but because an unsigned APK
+      # cannot be installed at all.
+      - name: Decrypt release keystore
+        env:
+          KEYSTORE_PASSPHRASE: ${{ secrets.KEYSTORE_PASSPHRASE }}
+        run: |
+          if [ -z "$KEYSTORE_PASSPHRASE" ]; then
+            echo "::error::KEYSTORE_PASSPHRASE is not set. An unsigned APK cannot be installed."
+            exit 1
+          fi
+          if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+                 -in android/app/keystore.jks.enc \
+                 -out "$RUNNER_TEMP/release.jks" \
+                 -pass pass:"$KEYSTORE_PASSPHRASE" 2>/dev/null; then
+            echo "::error::Could not decrypt the keystore. KEYSTORE_PASSPHRASE is wrong."
+            exit 1
+          fi
+          {
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+            echo "KEY_ALIAS=mymusic"
+            echo "STORE_PASSWORD<<__EOF__"; echo "$KEYSTORE_PASSPHRASE"; echo "__EOF__"
+            echo "KEY_PASSWORD<<__EOF__";   echo "$KEYSTORE_PASSPHRASE"; echo "__EOF__"
+          } >> "$GITHUB_ENV"
+
+      # The version code must still advance or Android will not install a newer
+      # test build over an older one. Run number does that and nothing else.
+      - name: Build the side-by-side test APK
+        env:
+          APP_VERSION_NAME: 0.${{ github.run_number }}.0
+          APP_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          set -o pipefail
+          cd android && ./gradlew assembleNativeaudioRelease --no-daemon
+
+      - name: Confirm it is signed, and collect it
+        run: |
+          APK=android/app/build/outputs/apk/nativeaudio/release/app-nativeaudio-release.apk
+          if [ ! -f "$APK" ]; then
+            echo "::error::No APK was produced."
+            exit 1
+          fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK" | head -10
+          mkdir -p dist
+          cp "$APK" "dist/MyMusic-Native-test-${{ github.run_number }}.apk"
+          ls -lh dist
+
+      - name: Publish as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Written to a file and de-indented: a heredoc inside a YAML block
+          # keeps its leading spaces, and four of them turn the whole note into
+          # a code block.
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES_EOF'
+          **A test build. Not an update, and not for everyday use.**
+
+          This installs as a **separate app** called *My Music Native*, sitting
+          beside the real one. Your normal app is not touched and keeps working
+          exactly as it does now. Delete this one at any time and nothing is lost.
+
+          It plays music through Android's own player instead of through the web
+          layer, which is meant to stop the music cutting off on its own.
+
+          **Turn it on after installing:** open the menu, tap the version line at
+          the bottom five times, then choose **Playback Engine -> Android player**.
+          It restarts itself. To go back, choose **Original** in the same place.
+
+          **What it starts with:** an empty library, so it scans your songs the
+          first time -- that takes a few minutes on a large collection. Restore a
+          backup to bring back playlists, favourites, tags, play counts and your
+          sound settings. The Gemini key has to be pasted in again.
+
+          Marked as a pre-release on purpose, so the real app's updater ignores it.
+          NOTES_EOF
+          sed -i 's/^          //' "$RUNNER_TEMP/notes.md"
+          # The tag does not exist yet; gh creates it at --target.
+          gh release create "native-test-${{ github.run_number }}" dist/*.apk \
+            --title "My Music Native -- test build ${{ github.run_number }}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --prerelease \
+            --target "${{ github.sha }}"

@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!--
+  Overrides for the side-by-side test build. A flavour's resources replace
+  those in src/main, so the two installs are told apart at a glance in the app
+  drawer, in the notification shade and in Android's own settings.
+
+  widget_name is here too: without it both installs offer a widget called
+  "My Music" in the picker, with nothing to say which app each belongs to.
+-->
+<resources>
+    <string name="app_name">My Music Native</string>
+    <string name="title_activity_main">My Music Native</string>
+    <string name="widget_name">My Music Native</string>
+    <string name="widget_description">Test build. Play, pause and skip without opening the app.</string>
+</resources>

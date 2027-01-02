@@ -913,6 +913,22 @@ function peekNextSong() {
 }
 
 function maybePreloadNext() {
+  // With the native engine there is nothing to preload into. audioPreload is a
+  // browser <audio> element, and the native player never reads from it — so
+  // this would pull an entire file through the very internal HTTP server the
+  // native engine exists to stop using, competing with the song actually
+  // playing. ExoPlayer does its own buffering.
+  //
+  // Worth being precise about what is given up, because it is less than it
+  // looks. The handoff below does not hand the preloaded audio over either:
+  // as the note there records, `audio.src = savedUrl` assigns to the MAIN
+  // element and assigning src always starts a fresh load, so the preloaded
+  // copy in the other element is never used. All the preload ever bought was a
+  // warm file cache, measured there at 286ms against 263ms — around twenty
+  // milliseconds. Track changes on this engine take the playSong path instead,
+  // which is the one that keeps the history for Previous, the play count and
+  // the last-played stamp, so nothing is lost but those twenty milliseconds.
+  if (audio && audio.nativeEngine) return;
   var next = peekNextSong();
   if (!next || !next.url) return;
   if (preloadedUrl === next.url) return;
@@ -2456,7 +2472,241 @@ var _forceRescan = false; // set when IDB/localStorage has fewer songs than the 
 var _idbLoading = true; // true until first IDB load completes; prevents premature auto-scan
 var _startupReconciled = false; // the once-per-launch URL refresh + MediaStore check has run
 
-var audio = document.getElementById('audioEl');
+
+// ─── The native playback engine, from the web side ────────────────────────
+//
+// The sound has always come from an <audio> element inside the WebView, so it
+// lasts exactly as long as the WebView does — and Android takes the WebView
+// whenever it wants the memory. That is the music stopping in a pocket, and
+// no amount of care inside this file can prevent it.
+//
+// This hands playback to Android's own player instead. The trick is that it
+// goes behind the SAME shape the <audio> element had: src, play, pause,
+// currentTime, volume, playbackRate, duration, readyState, paused, error, and
+// the seven events this app listens for. Everything else in these twelve
+// thousand lines — the queue, the shuffle, the history, the play counts, the
+// lyrics, the widget — carries on talking to `audio` and never learns that
+// anything changed.
+//
+// That is deliberate. Teaching the app a second way to play things would mean
+// re-testing the queue and the counts too, and those are not what is broken.
+//
+// Known gap, by design for now: the equaliser, volume boost and crossfade are
+// built on Web Audio, which can only tap a real element. With this engine on
+// they are inactive. They come back on Android's own audio effects next.
+// Android's own player is what runs now, and the default for anyone who has
+// never chosen. It holds the audio in a service Android respects rather than
+// in a web page the system is free to freeze the moment you look at
+// something else, which is why playback survives switching apps, and why the
+// lock screen follows the track instead of guessing at it.
+//
+// Only an explicit "web" keeps the original, so someone who chose it keeps
+// it. Anyone who has chosen nothing is moved across, and the switch below is
+// in the menu in plain sight rather than behind five taps -- a default that
+// cannot be undone by the person it goes wrong for is not a safe default.
+var NATIVE_ENGINE = (function() {
+  try { return localStorage.getItem('mymusic_engine') !== 'web'; }
+  catch (e) { return true; }
+})();
+
+// The equaliser and the boost live on the Android side when the native engine
+// is in use, because Web Audio can only attach to a real element. These are
+// no-ops otherwise, so the existing code path is untouched.
+function _nativeAudioPlugin() {
+  if (!NATIVE_ENGINE) return null;
+  return (window.Capacitor && window.Capacitor.Plugins
+          && window.Capacitor.Plugins.NativeAudio) || null;
+}
+
+function _nativeSendEq() {
+  var NA = _nativeAudioPlugin();
+  if (NA) NA.setEq({ gains: eqGains.slice() }).catch(function() {});
+}
+
+function _nativeSendBoost() {
+  var NA = _nativeAudioPlugin();
+  if (NA) NA.setBoost({ db: loudInfo().db }).catch(function() {});
+}
+
+function createNativeAudio() {
+  var NA = (window.Capacitor && window.Capacitor.Plugins
+             && window.Capacitor.Plugins.NativeAudio) || null;
+  if (!NA) return null;
+
+  var listeners = Object.create(null);
+  var _src = '';
+  var st = { currentTime: 0, duration: 0, paused: true, readyState: 0, error: null,
+             volume: 1, rate: 1 };
+
+  function fire(type) {
+    var ls = listeners[type];
+    if (!ls) return;
+    // A copy: a handler that removes itself mid-dispatch would otherwise
+    // shorten the list being walked and skip the one after it.
+    ls.slice().forEach(function(fn) {
+      try { fn.call(api, { type: type, target: api }); } catch (e) { /* as the DOM does */ }
+    });
+  }
+
+  NA.addListener('na_ready', function() {
+    st.readyState = 4;            // HAVE_ENOUGH_DATA, which is what this means
+    // The effects hang off an audio session, and a session starts flat. The
+    // device is allowed to hand out a new one — a change of output route is
+    // enough on some phones — so the settings are re-sent for each track
+    // rather than once at startup. It is a message per song against someone
+    // wondering why their bass quietly went away.
+    _nativeSendEq();
+    _nativeSendBoost();
+    fire('canplay');
+  });
+  NA.addListener('na_duration', function(d) {
+    st.duration = (d && d.duration) || 0;
+    fire('loadedmetadata');       // the moment the seek bar becomes usable
+  });
+  NA.addListener('na_time', function(d) {
+    st.currentTime = (d && d.currentTime) || 0;
+    fire('timeupdate');
+  });
+  NA.addListener('na_ended', function() { st.paused = true; fire('ended'); });
+  NA.addListener('na_playing', function(d) {
+    st.paused = !(d && d.playing);
+    fire(st.paused ? 'pause' : 'play');
+  });
+  /**
+   * Turn Android's reason into the code the app's error handler reads.
+   *
+   * reportUnplayable tells damaged files, unreadable files and unsupported
+   * formats apart, and says so in the toast. Its own comment notes that the
+   * WebView gave one code for everything, so the message was a guess. Android
+   * does not: it says whether it could not find the file, could not parse it,
+   * or has no decoder for it. Passing 4 for all of them would throw that away
+   * and report a half-downloaded file as a format problem, which on a library
+   * of downloaded music is the wrong advice about what to do with the track.
+   */
+  function _naErrorCode(name) {
+    var n = String(name || '');
+    // Checked before UNSUPPORTED on purpose: a malformed container is damaged,
+    // an unsupported one is a format we cannot read. Both say PARSING.
+    if (/MALFORMED|DECODING_FAILED/.test(n)) return 3;   // MEDIA_ERR_DECODE
+    if (/UNSUPPORTED|DECODER/.test(n))       return 4;   // SRC_NOT_SUPPORTED
+    if (/_IO_/.test(n))                      return 2;   // MEDIA_ERR_NETWORK
+    return 4;
+  }
+
+  NA.addListener('na_error', function(d) {
+    // Shaped like MediaError, because that is what the app's error handler
+    // already reads.
+    var msg = (d && d.message) || 'playback failed';
+    st.error = { code: _naErrorCode(msg), message: msg };
+    fire('error');
+  });
+
+  var api = {
+    get src() { return _src; },
+    set src(v) {
+      _src = v || '';
+      st.currentTime = 0; st.duration = 0; st.readyState = 0; st.error = null;
+      // The crossfade setting has only ever faded the incoming track in — the
+      // outgoing one was replaced, not faded out. Sending the length here
+      // reproduces exactly that, through the one place a track is opened.
+      if (_src) NA.open({ uri: _src, fadeIn: crossfadeDur || 0 }).catch(function() {});
+    },
+    get currentSrc() { return _src; },
+
+    get currentTime() { return st.currentTime; },
+    set currentTime(v) {
+      var t = Number(v) || 0;
+      st.currentTime = t;         // answer at once; a seek bar that waits reads as frozen
+      NA.seek({ seconds: t }).catch(function() {});
+    },
+
+    get duration() { return st.duration; },
+    get paused() { return st.paused; },
+    get readyState() { return st.readyState; },
+    get error() { return st.error; },
+
+    get volume() { return st.volume; },
+    set volume(v) {
+      st.volume = Math.max(0, Math.min(1, Number(v)));
+      NA.setVolume({ value: st.volume }).catch(function() {});
+    },
+
+    get playbackRate() { return st.rate; },
+    set playbackRate(v) {
+      var r = Number(v);
+      if (!(r > 0)) return;
+      st.rate = r;
+      NA.setRate({ value: r }).catch(function() {});
+    },
+
+    // The app does audio.play().catch(...), so this has to be a promise.
+    //
+    // paused is set here rather than left to wait for Android to report back.
+    // The real element changes it the instant it is called, and code that
+    // pauses and then immediately asks whether it is paused would otherwise be
+    // told the opposite. The report that follows corrects it either way, so a
+    // play that fails still ends up honest.
+    play: function() {
+      if (!_src) return Promise.reject(new Error('no source'));
+      st.paused = false;
+      return NA.play();
+    },
+    pause: function() {
+      st.paused = true;
+      NA.pause().catch(function() {});
+    },
+
+    // Only ever called as removeAttribute('src'), to let a finished track go.
+    removeAttribute: function(name) {
+      if (name !== 'src') return;
+      _src = '';
+      st.currentTime = 0; st.duration = 0; st.readyState = 0;
+      NA.pause().catch(function() {});
+    },
+
+    load: function() {
+      if (_src) NA.open({ uri: _src, fadeIn: crossfadeDur || 0 }).catch(function() {});
+    },
+
+    addEventListener: function(type, fn) {
+      (listeners[type] = listeners[type] || []).push(fn);
+    },
+    removeEventListener: function(type, fn) {
+      var ls = listeners[type];
+      if (!ls) return;
+      var i = ls.indexOf(fn);
+      if (i >= 0) ls.splice(i, 1);
+    },
+
+    // Not part of the element's surface. Called when a WebView comes back
+    // after Android reclaimed the last one: the music has been playing
+    // without us and the app has to find out where it got to rather than
+    // assume it stopped.
+    resync: function() {
+      return NA.getState().then(function(s) {
+        st.currentTime = s.currentTime || 0;
+        st.duration    = s.duration || 0;
+        st.paused      = !s.playing;
+        if (st.duration) fire('loadedmetadata');
+        fire('timeupdate');
+        return s;
+      }).catch(function() { return null; });
+    },
+
+    nativeEngine: true,
+  };
+
+  // The saved equaliser and boost, sent before anything plays. Without this
+  // the app would look set up while sounding flat until a slider was touched.
+  _nativeSendEq();
+  _nativeSendBoost();
+
+  return api;
+}
+
+// Falls back to the element whenever the native engine is off or the plugin
+// is not there — a browser, or the switch turned back.
+var audio = (NATIVE_ENGINE && createNativeAudio()) || document.getElementById('audioEl');
 
 // ─── Derived Data ───
 
@@ -7104,6 +7354,7 @@ function _loudSetChain(on) {
 
 // Move the lift, smoothly — a step change in gain is an audible click.
 function applyLoudness() {
+  _nativeSendBoost();
   if (!_audioCtx || !_loudGain) return;
   var db = loudInfo().db;
   var target = loudGainValue(db);
@@ -7252,6 +7503,10 @@ function openSleepTimerSheet() {
 // ─── Playback ───
 
 function initAudioCtx() {
+  // createMediaElementSource needs a real media element. With the native
+  // engine the sound never passes through here, so building the graph would
+  // only throw into the catch below and leave a suspended context behind.
+  if (audio && audio.nativeEngine) return;
   if (_audioCtx) {
     if (_audioCtx.state === 'suspended') _audioCtx.resume().catch(function(){});
     return;
@@ -7357,6 +7612,7 @@ function prepareAudioOutput(wantFade) {
 }
 
 function applyEqGains() {
+  _nativeSendEq();
   if (!_eqNodes.length) return;
   _eqNodes.forEach(function(node, i) { node.gain.value = eqGains[i]; });
   localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur, loud: loudLevel }));
@@ -11313,6 +11569,7 @@ function showAppQrModal(url) {
 document.getElementById('rateAppBtn').onclick = showRateSheet;
 (function() {
   var d = document.getElementById('diagBtn');     if (d) d.onclick = showDiagSheet;
+  var g = document.getElementById('engineBtn');  if (g) g.onclick = showEngineSheet;
   var f = document.getElementById('drawerFooter'); if (f) f.onclick = _diagUnlockTap;
 })();
 document.getElementById('shareAppBtn').onclick = showShareAppSheet;
@@ -11772,6 +12029,25 @@ function _doImportBackup(file) {
 var GITHUB_REPO = 'Dathaze20/Music-Player-Tagger';
 var _appVersion = null; // { versionName, versionCode } once known
 
+/**
+ * Whether this is the side-by-side test build, which must never offer updates.
+ *
+ * The test build carries a low version number of its own, so the real app's
+ * latest release always looks newer and the updater would offer it. Taking
+ * that offer would download the real app's APK -- a different application id,
+ * so it would land on the real app rather than this one, or refuse outright.
+ * Either way it is the opposite of what the person pressing it wanted, and on
+ * a phone holding both apps it is the one thing most likely to confuse which
+ * is which.
+ *
+ * Read from the version name rather than a build flag because the suffix is
+ * already there and already crosses the bridge, so nothing new has to be
+ * plumbed to know it.
+ */
+function _isTestBuild() {
+  return !!(_appVersion && /-native$/.test(String(_appVersion.versionName || '')));
+}
+
 // Turn "1.4.2" into the same ascending integer the release workflow builds, so a
 // tag can be compared against the installed versionCode without parsing rules
 // living in two places.
@@ -11888,6 +12164,36 @@ function _diagReport() {
   return L.join('\n');
 }
 
+// The switch. Changing engines means rebuilding the audio path from the
+// ground up, so it takes effect on the next start rather than mid-song — which
+// is also the honest thing to do to a song that is playing.
+function showEngineSheet() {
+  toggleDrawer(false);
+  var now = NATIVE_ENGINE ? 'native' : 'web';
+  var pick = function(which) {
+    return function() {
+      try { localStorage.setItem('mymusic_engine', which); } catch (e) {}
+      if (which === now) { showToast('Already using this one'); return; }
+      showToast('Switching \u2014 restarting the app', 2500);
+      setTimeout(function() { window.location.reload(); }, 900);
+    };
+  };
+  openBottomSheet(
+    _sheetHeader('Playback Engine',
+      'Which part of the app actually plays the sound. Android\u2019s own player '
+      + 'is used now \u2014 it keeps the music going when you switch to another '
+      + 'app. If anything at all goes wrong, come back here and choose the '
+      + 'original: it is still there and unchanged.'),
+    [
+      { icon: now === 'web' ? '&#10003;' : '&#9675;',
+        label: 'Original' + (now === 'web' ? ' (in use)' : ''),
+        action: pick('web') },
+      { icon: now === 'native' ? '&#10003;' : '&#9675;',
+        label: 'Android player' + (now === 'native' ? ' (in use)' : ''),
+        action: pick('native') },
+    ]);
+}
+
 function showDiagSheet() {
   toggleDrawer(false);
   var n = _diag.runs.length;
@@ -11926,7 +12232,7 @@ function _showAppVersion() {
   var el = document.getElementById('drawerFooter');
   if (!el) return;
   el.textContent = _appVersion && _appVersion.versionName
-    ? 'My Music v' + _appVersion.versionName
+    ? 'My Music v' + _appVersion.versionName + (_isTestBuild() ? ' — test build' : '')
     : 'My Music';
 }
 
@@ -11986,6 +12292,10 @@ function checkForUpdates() {
   var btn   = document.getElementById('checkUpdateBtn');
   var label = document.getElementById('checkUpdateLabel');
   if (!label) return;
+  if (_isTestBuild()) {
+    showToast('This is the test build \u2014 it does not update. Your other app still does.', 4000);
+    return;
+  }
   var reset = function(text) {
     label.textContent = text || 'Check for Updates';
     if (btn) btn.disabled = false;
@@ -12242,6 +12552,7 @@ function _updApply(info) {
 function autoCheckForUpdates() {
   if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative()) return;  // only where it can install
   if (_updRan) return;
+  if (_isTestBuild()) { _updRan = true; return; }   // see _isTestBuild
   // The installed version is read over the bridge and may not have arrived yet;
   // without it there is nothing to compare against, so come back once.
   if (!_appVersion) { setTimeout(autoCheckForUpdates, 3000); return; }
