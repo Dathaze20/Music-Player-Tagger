@@ -2463,11 +2463,32 @@ function createNativeAudio() {
     st.paused = !(d && d.playing);
     fire(st.paused ? 'pause' : 'play');
   });
+  /**
+   * Turn Android's reason into the code the app's error handler reads.
+   *
+   * reportUnplayable tells damaged files, unreadable files and unsupported
+   * formats apart, and says so in the toast. Its own comment notes that the
+   * WebView gave one code for everything, so the message was a guess. Android
+   * does not: it says whether it could not find the file, could not parse it,
+   * or has no decoder for it. Passing 4 for all of them would throw that away
+   * and report a half-downloaded file as a format problem, which on a library
+   * of downloaded music is the wrong advice about what to do with the track.
+   */
+  function _naErrorCode(name) {
+    var n = String(name || '');
+    // Checked before UNSUPPORTED on purpose: a malformed container is damaged,
+    // an unsupported one is a format we cannot read. Both say PARSING.
+    if (/MALFORMED|DECODING_FAILED/.test(n)) return 3;   // MEDIA_ERR_DECODE
+    if (/UNSUPPORTED|DECODER/.test(n))       return 4;   // SRC_NOT_SUPPORTED
+    if (/_IO_/.test(n))                      return 2;   // MEDIA_ERR_NETWORK
+    return 4;
+  }
+
   NA.addListener('na_error', function(d) {
     // Shaped like MediaError, because that is what the app's error handler
-    // already reads. 4 is MEDIA_ERR_SRC_NOT_SUPPORTED — the honest code for
-    // "this file would not play".
-    st.error = { code: 4, message: (d && d.message) || 'playback failed' };
+    // already reads.
+    var msg = (d && d.message) || 'playback failed';
+    st.error = { code: _naErrorCode(msg), message: msg };
     fire('error');
   });
 

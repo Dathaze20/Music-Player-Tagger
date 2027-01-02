@@ -232,7 +232,10 @@ describe('when a file will not play', () => {
     h.audio.addEventListener('error', fired);
     h.emit('na_error', { message: 'ERROR_CODE_IO_FILE_NOT_FOUND' });
     expect(fired).toHaveBeenCalledOnce();
-    expect(h.audio.error.code).toBe(4);      // MEDIA_ERR_SRC_NOT_SUPPORTED
+    // 2 is MEDIA_ERR_NETWORK: a file that could not be read, which is what
+    // not finding it is. This asserted 4 while every failure was reported as
+    // a format problem -- see the error-code mapping below.
+    expect(h.audio.error.code).toBe(2);
     expect(h.audio.error.message).toMatch(/FILE_NOT_FOUND/);
   });
 
@@ -558,5 +561,53 @@ describe('bugs hunted in the equaliser and the plugin', () => {
     const e = java('NativeEq.java');
     expect(e).toMatch(/if \(millibels < devMin\) millibels = devMin/);
     expect(e).toMatch(/if \(millibels > devMax\) millibels = devMax/);
+  });
+});
+
+describe('bugs hunted in the web-side stand-in', () => {
+
+  it('tells damaged, unreadable and unsupported apart', () => {
+    // reportUnplayable says which of the three it is, and its own comment
+    // notes the WebView could never tell -- so the message was a guess.
+    // Android knows. Reporting 4 for everything would call a half-downloaded
+    // file a format problem, which is the wrong advice about the track.
+    const h = makeAudio();
+    const code = () => h.audio.error && h.audio.error.code;
+
+    h.emit('na_error', { message: 'ERROR_CODE_IO_FILE_NOT_FOUND' });
+    expect(code()).toBe(2);                       // could not be read
+
+    h.emit('na_error', { message: 'ERROR_CODE_PARSING_CONTAINER_MALFORMED' });
+    expect(code()).toBe(3);                       // damaged
+
+    h.emit('na_error', { message: 'ERROR_CODE_DECODING_FORMAT_UNSUPPORTED' });
+    expect(code()).toBe(4);                       // format not supported
+
+    h.emit('na_error', { message: 'ERROR_CODE_DECODING_FAILED' });
+    expect(code()).toBe(3);                       // damaged, not unsupported
+  });
+
+  it('calls an unsupported container a format problem, not damage', () => {
+    // Both say PARSING; only one means the bytes are bad.
+    const h = makeAudio();
+    h.emit('na_error', { message: 'ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED' });
+    expect(h.audio.error.code).toBe(4);
+  });
+
+  it('falls back to unsupported for a reason it does not know', () => {
+    const h = makeAudio();
+    h.emit('na_error', { message: 'something new' });
+    expect(h.audio.error.code).toBe(4);
+    h.emit('na_error', {});
+    expect(h.audio.error.code).toBe(4);
+  });
+
+  it('keeps asking for a length it has not been given', () => {
+    // Some files do not report one at the moment they become ready. Asking
+    // once would leave those playing with a seek bar that has no end.
+    const java = readFileSync(new URL(
+      '../android/app/src/main/java/io/github/dathaze20/mymusic/NativePlayer.java',
+      import.meta.url), 'utf8');
+    expect(java).toMatch(/if \(!durationSent\) reportDuration\(\);/);
   });
 });

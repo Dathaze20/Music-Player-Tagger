@@ -147,6 +147,11 @@ public class NativePlayer {
             if (player == null) return;
             double pos = player.getCurrentPosition() / 1000.0;
             cachedPosition = pos;
+            // Ask again for a length we do not have yet. Some files do not
+            // give one up at the moment they become ready, and a length
+            // reported once or never would leave those playing with a seek bar
+            // that has no end -- no progress, nothing to drag.
+            if (!durationSent) reportDuration();
             if (pos != lastTimeSent) {
                 lastTimeSent = pos;
                 Events e = events;
