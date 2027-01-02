@@ -7,6 +7,32 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v2.1.0
+
+- **"Hey Google, play Stack Bundles on My Music" actually plays now.**
+
+  It reached the app before and then failed with an error the assistant
+  couldn't explain. The app was answering by trying to open its own window,
+  and Android blocks a background app from doing that — it had been failing
+  silently on every phone sold since 2019.
+
+  It plays the music instead, with nothing opening. Say an artist and you get
+  their catalogue; say an album and you get it in track order; say a song and
+  you get the song. "Play music" with no name shuffles everything.
+
+  Nothing is stored to make this work. Android already keeps a list of every
+  song on the phone — the same one Rescan Library reads — so a spoken request
+  just asks it, and asks for the matches only.
+
+  Note: played this way it uses the names in the files themselves, not the
+  ones you have edited in the app. Open the app and it takes over with yours.
+
+- **Fixed: the app could show an empty Now Playing over music you could
+  hear.** If the phone reclaimed the app while music played, or the WebView
+  crashed, the music kept going — by design — but the app came back looking
+  stopped, and tapping that song restarted it from the beginning. It now
+  picks up the song that is already playing.
+
 ## v2.0.0
 
 - **The music is played by Android now, not by a web page.**
