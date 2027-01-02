@@ -2918,6 +2918,24 @@ public class MediaStorePlugin extends Plugin {
         }
     }
 
+    /**
+     * What the Android player is holding, if anything.
+     *
+     * A page can start onto music that is already going: the media browser
+     * service plays a spoken request with the app closed, and the player
+     * also survives the WebView being reclaimed or crashing. Without this
+     * the page would show an empty Now Playing over audible music, and
+     * reaching that song would restart it from the beginning.
+     */
+    @PluginMethod
+    public void getEngagedUri(PluginCall call) {
+        JSObject r = new JSObject();
+        String uri = null;
+        try { uri = NativeAudioPlugin.engagedUri(); } catch (Exception ignored) {}
+        r.put("uri", uri == null ? "" : uri);
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void hideMediaNotification(PluginCall call) {
         stopService();

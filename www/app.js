@@ -6395,6 +6395,40 @@ function voiceResolve(raw, lib) {
 
 // Act on it. Kept apart from voiceResolve so that what plays and what was
 // understood can be checked separately.
+/**
+ * Taking over music that was already playing when this page started.
+ *
+ * Two ways that happens. A spoken request is played by the media browser
+ * service with the app closed, and opening the app afterwards should show
+ * that song rather than an empty screen. And the Android player deliberately
+ * outlives the WebView, so a reclaimed or crashed page comes back to music
+ * still going -- which until now left the app looking stopped while sound
+ * came out of it.
+ *
+ * One shot. It is consumed the first time the song it refers to is reached,
+ * so an ordinary play of that same song later loads and restarts it as it
+ * should. Anything else would make a song unrepeatable.
+ */
+var _adoptUri = '';
+
+function _adoptPlaying(song) {
+  if (!_adoptUri || !song) return false;
+  var mine = song.contentUri || song.url || '';
+  if (mine !== _adoptUri) return false;
+  _adoptUri = '';          // once, for this song only
+  return true;
+}
+
+function _checkAlreadyPlaying() {
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative ||
+      !NativeBridge.isNative() || !NativeBridge.getEngagedUri) return;
+  NativeBridge.getEngagedUri().then(function(uri) {
+    // Only when this page is not already playing something of its own:
+    // adopting over a song the person started here would be wrong.
+    if (uri && !currentSong) _adoptUri = uri;
+  }).catch(function() {});
+}
+
 function voicePlay(raw) {
   var hit = voiceResolve(raw, songs);
 
@@ -7784,10 +7818,18 @@ function playSong(song, songList) {
       _gainMain.gain.setValueAtTime(0, _audioCtx.currentTime);
       _gainMain.gain.linearRampToValueAtTime(1, _audioCtx.currentTime + crossfadeDur);
     }
-    audio.src = song.url;
-    audio.playbackRate = playbackRate;
-    audio.play().catch(function(err) { _playRejected(err, render); });
-    updateMediaSession();
+    if (_adoptPlaying(song)) {
+      // Already playing this exact file -- walked in on it rather than
+      // starting it. Loading it again would restart the song under the
+      // person, which is the one thing they would notice.
+      isPlaying = true;
+      updateMediaSession();
+    } else {
+      audio.src = song.url;
+      audio.playbackRate = playbackRate;
+      audio.play().catch(function(err) { _playRejected(err, render); });
+      updateMediaSession();
+    }
   } else {
     isPlaying = false;
     showToast('Re-import folder to play');
@@ -13423,6 +13465,9 @@ setTimeout(autoCheckForUpdates, UPD_FIRST_DELAY_MS);
 // the words were parked before this page existed. Late enough that the
 // library is loaded, because there is nothing to search until it is, and
 // early enough that it still feels like an answer.
+// Before the voice pickup, so a spoken request the service already started
+// is adopted rather than restarted when the page rebuilds its queue.
+_checkAlreadyPlaying();
 setTimeout(checkPendingVoiceSearch, 1200);
 
 // Which song is which sound, read once at startup so the first time the menu
