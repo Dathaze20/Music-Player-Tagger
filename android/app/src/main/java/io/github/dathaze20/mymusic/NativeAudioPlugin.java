@@ -90,6 +90,17 @@ public class NativeAudioPlugin extends Plugin {
         return shared != null && shared.hasListener();
     }
 
+    /**
+     * A page has taken the player over, so the spoken queue stands down.
+     *
+     * Without this both would advance when a track ended and every other
+     * song would be skipped. The page's queue is the real one; this one only
+     * ever existed because there was no page.
+     */
+    public static void pageTookOver() {
+        try { VoiceQueue.clear(); } catch (Exception ignored) {}
+    }
+
     /** What is loaded, for a page working out what it has walked in on. */
     public static synchronized String engagedUri() {
         return shared == null ? null : shared.getUri();
@@ -125,6 +136,8 @@ public class NativeAudioPlugin extends Plugin {
             }
         };
         player(getContext()).setEvents(mine);
+        // From here the page owns the queue; the spoken one stands down.
+        pageTookOver();
     }
 
     /**

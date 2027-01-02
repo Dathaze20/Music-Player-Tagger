@@ -5,8 +5,6 @@ import android.content.Intent;
 import android.media.browse.MediaBrowser;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
-import android.content.Context;
-import android.os.Build;
 import android.os.Bundle;
 import android.service.media.MediaBrowserService;
 import android.util.Log;
@@ -154,72 +152,45 @@ public class MusicBrowserService extends MediaBrowserService {
         | PlaybackState.ACTION_PREPARE
         | PlaybackState.ACTION_PREPARE_FROM_SEARCH;
 
-    /** What this service is playing while no page exists. */
-    private List<VoiceLibrary.Track> queue = new ArrayList<VoiceLibrary.Track>();
-    private int at = -1;
-
     /**
      * Find what was asked for and play it.
      *
      * The words are parked as well as played. Parking is what lets the page
      * rebuild the queue properly when the app is next opened -- with the
-     * edits and the favourites this service cannot see -- and it is also the
+     * edits and the favourites this service cannot see -- and it is the
      * whole answer when the page is already up, because then the page plays
      * it and this never touches the player at all.
      */
     private void playSpoken(String spoken) {
-        VoiceSearch.park(spoken == null ? "" : spoken);
+        String q = spoken == null ? "" : spoken.trim();
+        VoiceSearch.park(q);
 
-        // A page that exists can do this better than we can. Tell it, and
-        // leave the player alone: two things driving one player is the bug
+        // A page that exists can do this better than we can: it knows the
+        // edited names, the favourites and the play counts. Tell it, and
+        // leave the player alone -- two things driving one player is the bug
         // this service used to be.
         if (NativeAudioPlugin.pageAttached()) {
+            VoiceQueue.clear();
             MainActivity.nudgeVoice();
             return;
         }
 
-        VoiceLibrary.Found found = VoiceLibrary.search(getApplicationContext(), spoken);
+        VoiceLibrary.Found found = VoiceLibrary.search(getApplicationContext(), q);
         if (!found.any()) {
             // Nothing matched. Say so in the state rather than going quiet,
             // or the assistant waits for a song that is never coming.
             setState(PlaybackState.STATE_ERROR, 0);
             return;
         }
-        queue = found.tracks;
-        at = -1;
-        advance();
+        // No name means "play music", which means a shuffle. A name is
+        // played in its own order.
+        boolean ok = VoiceQueue.start(getApplicationContext(), found.tracks, q.isEmpty());
+        setState(ok ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_ERROR, 0);
     }
 
-    /** Start the next song in what the spoken request turned up. */
     private void advance() {
-        if (queue.isEmpty()) return;
-        at++;
-        if (at >= queue.size()) { at = -1; setState(PlaybackState.STATE_STOPPED, 0); return; }
-        VoiceLibrary.Track t = queue.get(at);
-        try {
-            NativePlayer p = NativeAudioPlugin.sharedPlayer(getApplicationContext());
-            // Advancing has to come from somewhere with no page in it. The
-            // fallback listener is ignored the moment one attaches, so this
-            // cannot fight the page for the queue later on.
-            p.setFallbackEvents(new NativePlayer.Events() {
-                @Override public void onReady() {}
-                @Override public void onDuration(double seconds) {}
-                @Override public void onTime(double seconds) {}
-                @Override public void onPlayingChanged(boolean playing) {
-                    setState(playing ? PlaybackState.STATE_PLAYING
-                                     : PlaybackState.STATE_PAUSED, 0);
-                }
-                @Override public void onEnded() { advance(); }
-                @Override public void onError(String message) { advance(); }
-            });
-            p.load(t.uri.toString(), 0);
-            p.play();
-            setState(PlaybackState.STATE_PLAYING, 0);
-            showNotification(t, true);
-        } catch (Exception e) {
-            Log.w(TAG, "could not play a spoken request: " + e);
-            setState(PlaybackState.STATE_ERROR, 0);
-        }
+        boolean ok = VoiceQueue.next(getApplicationContext()) != null;
+        setState(ok ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_STOPPED, 0);
     }
 
     private void pauseSpoken() {
@@ -247,36 +218,6 @@ public class MusicBrowserService extends MediaBrowserService {
                 .setState(state, positionMs, state == PlaybackState.STATE_PLAYING ? 1f : 0f)
                 .build());
         } catch (Exception ignored) {}
-    }
-
-    /**
-     * Hand the song to PlaybackService so there is a notification.
-     *
-     * Not cosmetic: audio started from the background with nothing in the
-     * shade is a foreground service violation, and Android stops it. This is
-     * the same route and the same extras the page uses, so the notification
-     * looks no different for having been started by a voice request.
-     */
-    private void showNotification(VoiceLibrary.Track t, boolean playing) {
-        try {
-            Context ctx = getApplicationContext();
-            Intent i = new Intent(ctx, PlaybackService.class);
-            i.setAction(PlaybackService.ACTION_UPDATE);
-            i.putExtra("title",  t.title);
-            i.putExtra("artist", t.artist);
-            i.putExtra("album",  t.album);
-            i.putExtra("art",    "");
-            i.putExtra("playing", playing);
-            i.putExtra("position", 0L);
-            i.putExtra("duration", 0L);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !PlaybackService.isRunning) {
-                ctx.startForegroundService(i);
-            } else {
-                ctx.startService(i);
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "could not show the notification: " + e);
-        }
     }
 
     @Override

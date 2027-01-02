@@ -403,6 +403,23 @@ public class PlaybackService extends Service {
 
     // Send a local broadcast — caught by MediaStorePlugin's receiver which dispatches to JS
     private void broadcast(String action) {
+        // Everything a person can press reaches the app's queue this way:
+        // the lock screen, the notification buttons, a Bluetooth button and
+        // "next song" all land here. The receiver is registered by the
+        // plugin, which exists only while the WebView does.
+        //
+        // That was fine while nothing could play without the app being open.
+        // A spoken request now can, and by definition has no page -- so
+        // every one of those controls would have done nothing, and pressing
+        // next on the notification of music the phone was audibly playing
+        // would have been ignored. With no page and a spoken queue running,
+        // answer it here instead of shouting at an empty room.
+        if (!NativeAudioPlugin.pageAttached() && VoiceQueue.active()) {
+            if (ACTION_NEXT.equals(action))        { VoiceQueue.next(this);   return; }
+            if (ACTION_PREV.equals(action))        { VoiceQueue.prev(this);   return; }
+            if (ACTION_PLAY_PAUSE.equals(action))  { VoiceQueue.toggle(this); return; }
+            if (ACTION_CLOSE.equals(action))       { VoiceQueue.stop(this);   return; }
+        }
         Intent i = new Intent(action);
         i.setPackage(getPackageName());
         sendBroadcast(i);
