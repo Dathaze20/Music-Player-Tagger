@@ -2367,7 +2367,164 @@ var _forceRescan = false; // set when IDB/localStorage has fewer songs than the 
 var _idbLoading = true; // true until first IDB load completes; prevents premature auto-scan
 var _startupReconciled = false; // the once-per-launch URL refresh + MediaStore check has run
 
-var audio = document.getElementById('audioEl');
+
+// ─── The native playback engine, from the web side ────────────────────────
+//
+// The sound has always come from an <audio> element inside the WebView, so it
+// lasts exactly as long as the WebView does — and Android takes the WebView
+// whenever it wants the memory. That is the music stopping in a pocket, and
+// no amount of care inside this file can prevent it.
+//
+// This hands playback to Android's own player instead. The trick is that it
+// goes behind the SAME shape the <audio> element had: src, play, pause,
+// currentTime, volume, playbackRate, duration, readyState, paused, error, and
+// the seven events this app listens for. Everything else in these twelve
+// thousand lines — the queue, the shuffle, the history, the play counts, the
+// lyrics, the widget — carries on talking to `audio` and never learns that
+// anything changed.
+//
+// That is deliberate. Teaching the app a second way to play things would mean
+// re-testing the queue and the counts too, and those are not what is broken.
+//
+// Known gap, by design for now: the equaliser, volume boost and crossfade are
+// built on Web Audio, which can only tap a real element. With this engine on
+// they are inactive. They come back on Android's own audio effects next.
+var NATIVE_ENGINE = (function() {
+  try { return localStorage.getItem('mymusic_engine') === 'native'; }
+  catch (e) { return false; }
+})();
+
+function createNativeAudio() {
+  var NA = (window.Capacitor && window.Capacitor.Plugins
+             && window.Capacitor.Plugins.NativeAudio) || null;
+  if (!NA) return null;
+
+  var listeners = Object.create(null);
+  var _src = '';
+  var st = { currentTime: 0, duration: 0, paused: true, readyState: 0, error: null,
+             volume: 1, rate: 1 };
+
+  function fire(type) {
+    var ls = listeners[type];
+    if (!ls) return;
+    // A copy: a handler that removes itself mid-dispatch would otherwise
+    // shorten the list being walked and skip the one after it.
+    ls.slice().forEach(function(fn) {
+      try { fn.call(api, { type: type, target: api }); } catch (e) { /* as the DOM does */ }
+    });
+  }
+
+  NA.addListener('na_ready', function() {
+    st.readyState = 4;            // HAVE_ENOUGH_DATA, which is what this means
+    fire('canplay');
+  });
+  NA.addListener('na_duration', function(d) {
+    st.duration = (d && d.duration) || 0;
+    fire('loadedmetadata');       // the moment the seek bar becomes usable
+  });
+  NA.addListener('na_time', function(d) {
+    st.currentTime = (d && d.currentTime) || 0;
+    fire('timeupdate');
+  });
+  NA.addListener('na_ended', function() { st.paused = true; fire('ended'); });
+  NA.addListener('na_playing', function(d) {
+    st.paused = !(d && d.playing);
+    fire(st.paused ? 'pause' : 'play');
+  });
+  NA.addListener('na_error', function(d) {
+    // Shaped like MediaError, because that is what the app's error handler
+    // already reads. 4 is MEDIA_ERR_SRC_NOT_SUPPORTED — the honest code for
+    // "this file would not play".
+    st.error = { code: 4, message: (d && d.message) || 'playback failed' };
+    fire('error');
+  });
+
+  var api = {
+    get src() { return _src; },
+    set src(v) {
+      _src = v || '';
+      st.currentTime = 0; st.duration = 0; st.readyState = 0; st.error = null;
+      if (_src) NA.open({ uri: _src }).catch(function() {});
+    },
+    get currentSrc() { return _src; },
+
+    get currentTime() { return st.currentTime; },
+    set currentTime(v) {
+      var t = Number(v) || 0;
+      st.currentTime = t;         // answer at once; a seek bar that waits reads as frozen
+      NA.seek({ seconds: t }).catch(function() {});
+    },
+
+    get duration() { return st.duration; },
+    get paused() { return st.paused; },
+    get readyState() { return st.readyState; },
+    get error() { return st.error; },
+
+    get volume() { return st.volume; },
+    set volume(v) {
+      st.volume = Math.max(0, Math.min(1, Number(v)));
+      NA.setVolume({ value: st.volume }).catch(function() {});
+    },
+
+    get playbackRate() { return st.rate; },
+    set playbackRate(v) {
+      var r = Number(v);
+      if (!(r > 0)) return;
+      st.rate = r;
+      NA.setRate({ value: r }).catch(function() {});
+    },
+
+    // The app does audio.play().catch(...), so this has to be a promise.
+    play: function() {
+      if (!_src) return Promise.reject(new Error('no source'));
+      return NA.play();
+    },
+    pause: function() { NA.pause().catch(function() {}); },
+
+    // Only ever called as removeAttribute('src'), to let a finished track go.
+    removeAttribute: function(name) {
+      if (name !== 'src') return;
+      _src = '';
+      st.currentTime = 0; st.duration = 0; st.readyState = 0;
+      NA.pause().catch(function() {});
+    },
+
+    load: function() { if (_src) NA.open({ uri: _src }).catch(function() {}); },
+
+    addEventListener: function(type, fn) {
+      (listeners[type] = listeners[type] || []).push(fn);
+    },
+    removeEventListener: function(type, fn) {
+      var ls = listeners[type];
+      if (!ls) return;
+      var i = ls.indexOf(fn);
+      if (i >= 0) ls.splice(i, 1);
+    },
+
+    // Not part of the element's surface. Called when a WebView comes back
+    // after Android reclaimed the last one: the music has been playing
+    // without us and the app has to find out where it got to rather than
+    // assume it stopped.
+    resync: function() {
+      return NA.getState().then(function(s) {
+        st.currentTime = s.currentTime || 0;
+        st.duration    = s.duration || 0;
+        st.paused      = !s.playing;
+        if (st.duration) fire('loadedmetadata');
+        fire('timeupdate');
+        return s;
+      }).catch(function() { return null; });
+    },
+
+    nativeEngine: true,
+  };
+
+  return api;
+}
+
+// Falls back to the element whenever the native engine is off or the plugin
+// is not there — a browser, or the switch turned back.
+var audio = (NATIVE_ENGINE && createNativeAudio()) || document.getElementById('audioEl');
 
 // ─── Derived Data ───
 
@@ -7088,6 +7245,10 @@ function openSleepTimerSheet() {
 // ─── Playback ───
 
 function initAudioCtx() {
+  // createMediaElementSource needs a real media element. With the native
+  // engine the sound never passes through here, so building the graph would
+  // only throw into the catch below and leave a suspended context behind.
+  if (audio && audio.nativeEngine) return;
   if (_audioCtx) {
     if (_audioCtx.state === 'suspended') _audioCtx.resume().catch(function(){});
     return;
@@ -11010,6 +11171,7 @@ function showAppQrModal(url) {
 document.getElementById('rateAppBtn').onclick = showRateSheet;
 (function() {
   var d = document.getElementById('diagBtn');     if (d) d.onclick = showDiagSheet;
+  var g = document.getElementById('engineBtn');  if (g) g.onclick = showEngineSheet;
   var f = document.getElementById('drawerFooter'); if (f) f.onclick = _diagUnlockTap;
 })();
 document.getElementById('shareAppBtn').onclick = showShareAppSheet;
@@ -11508,6 +11670,35 @@ function _diagReport() {
   return L.join('\n');
 }
 
+// The switch. Changing engines means rebuilding the audio path from the
+// ground up, so it takes effect on the next start rather than mid-song — which
+// is also the honest thing to do to a song that is playing.
+function showEngineSheet() {
+  toggleDrawer(false);
+  var now = NATIVE_ENGINE ? 'native' : 'web';
+  var pick = function(which) {
+    return function() {
+      try { localStorage.setItem('mymusic_engine', which); } catch (e) {}
+      if (which === now) { showToast('Already using this one'); return; }
+      showToast('Switching \u2014 restarting the app', 2500);
+      setTimeout(function() { window.location.reload(); }, 900);
+    };
+  };
+  openBottomSheet(
+    _sheetHeader('Playback Engine',
+      'Which part of the app actually plays the sound. If anything at all goes '
+      + 'wrong, come back here and choose the original \u2014 it is still there '
+      + 'and unchanged.'),
+    [
+      { icon: now === 'web' ? '&#10003;' : '&#9675;',
+        label: 'Original' + (now === 'web' ? ' (in use)' : ''),
+        action: pick('web') },
+      { icon: now === 'native' ? '&#10003;' : '&#9675;',
+        label: 'Android player' + (now === 'native' ? ' (in use)' : ''),
+        action: pick('native') },
+    ]);
+}
+
 function showDiagSheet() {
   toggleDrawer(false);
   var n = _diag.runs.length;
@@ -11539,7 +11730,9 @@ function _diagUnlockTap() {
   if (++_diag.unlock < 5) return;
   _diag.unlock = 0;
   var b = document.getElementById('diagBtn');
-  if (b) { b.classList.remove('hidden'); showToast('Playback Diagnostics added to this menu'); }
+  var g = document.getElementById('engineBtn');
+  if (g) g.classList.remove('hidden');
+  if (b) { b.classList.remove('hidden'); showToast('Playback Diagnostics and Playback Engine added to this menu'); }
 }
 
 function _showAppVersion() {

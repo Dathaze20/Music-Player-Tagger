@@ -1,0 +1,306 @@
+// The native engine stands in for the <audio> element so that the rest of the
+// app never learns anything changed. That only holds if the stand-in is
+// faithful, and a missing property does not announce itself — it quietly
+// becomes undefined and the seek bar stops, or a track never advances.
+//
+// So this pins the surface the app actually uses on `audio`, which is nine
+// properties, four methods and seven events, against the real shim.
+
+import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+
+const app = readFileSync(new URL('../www/app.js', import.meta.url), 'utf8');
+
+function block(name) {
+  const i = app.indexOf('function ' + name + '(');
+  if (i < 0) throw new Error('no such function: ' + name);
+  let d = 0, started = false;
+  for (let j = i; j < app.length; j++) {
+    if (app[j] === '{') { d++; started = true; }
+    else if (app[j] === '}') { d--; if (started && d === 0) return app.slice(i, j + 1); }
+  }
+  throw new Error('unbalanced braces in ' + name);
+}
+
+/** The real createNativeAudio, over a stand-in plugin we can drive. */
+function makeAudio() {
+  const calls = [];
+  const handlers = {};
+  const ok = name => (...a) => { calls.push([name, ...a]); return Promise.resolve(); };
+
+  const NativeAudio = {
+    open: ok('open'), play: ok('play'), pause: ok('pause'), seek: ok('seek'),
+    setVolume: ok('setVolume'), setRate: ok('setRate'),
+    getState: () => { calls.push(['getState']); return Promise.resolve(state); },
+    addListener: (ev, fn) => { handlers[ev] = fn; },
+  };
+  let state = { currentTime: 0, duration: 0, playing: false };
+
+  const audio = new Function('window', 'Promise', `
+    ${block('createNativeAudio')}
+    return createNativeAudio();
+  `)({ Capacitor: { Plugins: { NativeAudio } } }, Promise);
+
+  return {
+    audio, calls, handlers,
+    emit: (ev, data) => handlers[ev] && handlers[ev](data),
+    setState: s => { state = s; },
+    called: name => calls.filter(c => c[0] === name),
+  };
+}
+
+describe('it answers to everything the app asks of `audio`', () => {
+
+  it('exposes all nine properties the app reads', () => {
+    const { audio } = makeAudio();
+    for (const p of ['src', 'currentSrc', 'currentTime', 'duration', 'paused',
+                     'readyState', 'error', 'volume', 'playbackRate']) {
+      expect(audio[p], `${p} is missing`).not.toBe(undefined);
+    }
+  });
+
+  it('exposes all four methods', () => {
+    const { audio } = makeAudio();
+    for (const m of ['play', 'pause', 'removeAttribute', 'addEventListener']) {
+      expect(typeof audio[m], `${m} is missing`).toBe('function');
+    }
+    expect(typeof audio.removeEventListener).toBe('function');
+  });
+});
+
+describe('setting a source', () => {
+
+  it('hands the file to the player and clears the last track', () => {
+    const h = makeAudio();
+    h.emit('na_duration', { duration: 180 });
+    h.emit('na_ready');
+
+    h.audio.src = 'content://media/audio/42';
+    expect(h.called('open')[0][1]).toEqual({ uri: 'content://media/audio/42' });
+    expect(h.audio.currentTime).toBe(0);
+    expect(h.audio.duration).toBe(0);
+    expect(h.audio.readyState).toBe(0);   // nothing loaded for the new file yet
+    expect(h.audio.error).toBe(null);
+  });
+
+  it('reports the source back, as currentSrc too', () => {
+    const h = makeAudio();
+    h.audio.src = 'content://x';
+    expect(h.audio.src).toBe('content://x');
+    expect(h.audio.currentSrc).toBe('content://x');
+  });
+
+  it('does not ask the player to open nothing', () => {
+    const h = makeAudio();
+    h.audio.src = '';
+    expect(h.called('open')).toHaveLength(0);
+  });
+});
+
+describe('the seek bar', () => {
+
+  it('answers a seek at once rather than waiting for the player', () => {
+    // A bar that does not move under the thumb reads as a frozen app, which
+    // is one of the complaints this engine is for.
+    const h = makeAudio();
+    h.audio.currentTime = 64;
+    expect(h.audio.currentTime).toBe(64);
+    expect(h.called('seek')[0][1]).toEqual({ seconds: 64 });
+  });
+
+  it('follows the player while it plays', () => {
+    const h = makeAudio();
+    const seen = [];
+    h.audio.addEventListener('timeupdate', () => seen.push(h.audio.currentTime));
+    h.emit('na_time', { currentTime: 1.25 });
+    h.emit('na_time', { currentTime: 1.5 });
+    expect(seen).toEqual([1.25, 1.5]);
+  });
+
+  it('learns the length, which is when the bar becomes usable', () => {
+    const h = makeAudio();
+    const fired = vi.fn();
+    h.audio.addEventListener('loadedmetadata', fired);
+    h.emit('na_duration', { duration: 243.5 });
+    expect(h.audio.duration).toBe(243.5);
+    expect(fired).toHaveBeenCalledOnce();
+  });
+});
+
+describe('starting and stopping', () => {
+
+  it('play() gives back a promise, because the app catches on it', () => {
+    const h = makeAudio();
+    h.audio.src = 'content://x';
+    const r = h.audio.play();
+    expect(typeof r.then).toBe('function');
+    expect(typeof r.catch).toBe('function');
+  });
+
+  it('play() with no source rejects instead of throwing', async () => {
+    const h = makeAudio();
+    await expect(h.audio.play()).rejects.toThrow();
+  });
+
+  it('reports paused from the player, not from being asked', () => {
+    // What the app shows should follow what is actually happening.
+    const h = makeAudio();
+    expect(h.audio.paused).toBe(true);
+    h.emit('na_playing', { playing: true });
+    expect(h.audio.paused).toBe(false);
+    h.emit('na_playing', { playing: false });
+    expect(h.audio.paused).toBe(true);
+  });
+
+  it('fires play and pause to match', () => {
+    const h = makeAudio();
+    const onPlay = vi.fn(), onPause = vi.fn();
+    h.audio.addEventListener('play', onPlay);
+    h.audio.addEventListener('pause', onPause);
+    h.emit('na_playing', { playing: true });
+    h.emit('na_playing', { playing: false });
+    expect(onPlay).toHaveBeenCalledOnce();
+    expect(onPause).toHaveBeenCalledOnce();
+  });
+
+  it('fires ended when a track finishes on its own', () => {
+    const h = makeAudio();
+    const fired = vi.fn();
+    h.audio.addEventListener('ended', fired);
+    h.emit('na_ended');
+    expect(fired).toHaveBeenCalledOnce();
+    expect(h.audio.paused).toBe(true);
+  });
+
+  it('lets a finished track go when the app drops the source', () => {
+    const h = makeAudio();
+    h.audio.src = 'content://x';
+    h.audio.removeAttribute('src');
+    expect(h.audio.src).toBe('');
+    expect(h.called('pause').length).toBeGreaterThan(0);
+  });
+
+  it('ignores removeAttribute for anything but src', () => {
+    const h = makeAudio();
+    h.audio.src = 'content://x';
+    h.audio.removeAttribute('loop');
+    expect(h.audio.src).toBe('content://x');
+  });
+});
+
+describe('volume and speed', () => {
+
+  it('keeps volume inside 0 and 1, as the element does', () => {
+    const h = makeAudio();
+    h.audio.volume = 5;    expect(h.audio.volume).toBe(1);
+    h.audio.volume = -3;   expect(h.audio.volume).toBe(0);
+    h.audio.volume = 0.4;  expect(h.audio.volume).toBeCloseTo(0.4);
+  });
+
+  it('passes playback speed through', () => {
+    const h = makeAudio();
+    h.audio.playbackRate = 1.25;
+    expect(h.audio.playbackRate).toBe(1.25);
+    expect(h.called('setRate')[0][1]).toEqual({ value: 1.25 });
+  });
+
+  it('refuses a speed that would stop or reverse playback', () => {
+    const h = makeAudio();
+    h.audio.playbackRate = 1.5;
+    h.audio.playbackRate = 0;
+    h.audio.playbackRate = -1;
+    expect(h.audio.playbackRate).toBe(1.5);
+  });
+});
+
+describe('when a file will not play', () => {
+
+  it('reports it shaped like MediaError, which the app already reads', () => {
+    const h = makeAudio();
+    const fired = vi.fn();
+    h.audio.addEventListener('error', fired);
+    h.emit('na_error', { message: 'ERROR_CODE_IO_FILE_NOT_FOUND' });
+    expect(fired).toHaveBeenCalledOnce();
+    expect(h.audio.error.code).toBe(4);      // MEDIA_ERR_SRC_NOT_SUPPORTED
+    expect(h.audio.error.message).toMatch(/FILE_NOT_FOUND/);
+  });
+
+  it('says canplay only once enough has arrived', () => {
+    const h = makeAudio();
+    expect(h.audio.readyState).toBe(0);
+    const fired = vi.fn();
+    h.audio.addEventListener('canplay', fired);
+    h.emit('na_ready');
+    expect(h.audio.readyState).toBe(4);
+    expect(fired).toHaveBeenCalledOnce();
+  });
+});
+
+describe('listeners behave like the DOM', () => {
+
+  it('removeEventListener actually removes', () => {
+    const h = makeAudio();
+    const fn = vi.fn();
+    h.audio.addEventListener('timeupdate', fn);
+    h.audio.removeEventListener('timeupdate', fn);
+    h.emit('na_time', { currentTime: 1 });
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('a listener that removes itself does not skip the next one', () => {
+    // Walking the live array would shorten it mid-dispatch. The app does
+    // register one-shot listeners, so this is a real shape.
+    const h = makeAudio();
+    const second = vi.fn();
+    const first = vi.fn(() => h.audio.removeEventListener('canplay', first));
+    h.audio.addEventListener('canplay', first);
+    h.audio.addEventListener('canplay', second);
+    h.emit('na_ready');
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
+  });
+
+  it('one throwing listener does not stop the others, as the DOM does not', () => {
+    const h = makeAudio();
+    const after = vi.fn();
+    h.audio.addEventListener('timeupdate', () => { throw new Error('boom'); });
+    h.audio.addEventListener('timeupdate', after);
+    expect(() => h.emit('na_time', { currentTime: 2 })).not.toThrow();
+    expect(after).toHaveBeenCalledOnce();
+  });
+});
+
+describe('coming back after Android reclaimed the WebView', () => {
+
+  it('asks the player where it got to instead of assuming it stopped', async () => {
+    const h = makeAudio();
+    h.setState({ currentTime: 97.5, duration: 210, playing: true });
+    await h.audio.resync();
+    expect(h.audio.currentTime).toBe(97.5);
+    expect(h.audio.duration).toBe(210);
+    expect(h.audio.paused).toBe(false);
+  });
+});
+
+describe('choosing the engine', () => {
+
+  it('is off unless switched on', () => {
+    expect(app).toMatch(/localStorage\.getItem\('mymusic_engine'\) === 'native'/);
+  });
+
+  it('falls back to the real element with no plugin, so a browser still works', () => {
+    expect(app).toMatch(/\(NATIVE_ENGINE && createNativeAudio\(\)\) \|\| document\.getElementById\('audioEl'\)/);
+  });
+
+  it('returns null when the plugin is absent rather than half a player', () => {
+    const audio = new Function('window', `
+      ${block('createNativeAudio')}
+      return createNativeAudio();
+    `)({});
+    expect(audio).toBe(null);
+  });
+
+  it('does not build a Web Audio graph around something that is not an element', () => {
+    expect(block('initAudioCtx')).toMatch(/audio\.nativeEngine/);
+  });
+});
