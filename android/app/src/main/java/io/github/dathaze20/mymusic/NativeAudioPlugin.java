@@ -96,7 +96,9 @@ public class NativeAudioPlugin extends Plugin {
     public void open(PluginCall call) {
         String uri = call.getString("uri");
         if (uri == null || uri.isEmpty()) { call.reject("no uri"); return; }
-        player(getContext()).load(uri);
+        // The fade-in the crossfade setting asks for. Absent means none.
+        Double fade = call.getDouble("fadeIn");
+        player(getContext()).load(uri, fade == null ? 0 : fade);
         call.resolve();
     }
 

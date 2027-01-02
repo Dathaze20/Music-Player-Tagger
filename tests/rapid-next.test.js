@@ -37,6 +37,7 @@ function flick(presses, arm) {
     let queue = [], currentSong = null, isShuffled = false, repeatMode = 'all';
     let preloadedUrl = '', preloadedSong = null;
     const audioPreload = { src: '', load() {} };
+    const audio = { nativeEngine: false };   // the web engine, as these tests assume
     ${block('_queueIndexOf')}
     ${block('peekNextSong')}
     ${block('maybePreloadNext')}

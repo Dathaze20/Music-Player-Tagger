@@ -95,10 +95,45 @@ public class NativePlayer {
     /** Reported so the same position is not sent over and over while paused. */
     private double lastTimeSent = -1;
 
+    /**
+     * The last known position, length and whether it is playing.
+     *
+     * ExoPlayer may only be touched from the main thread — reading it from
+     * another one throws just as surely as writing does. Capacitor hands
+     * plugin calls to a background thread, so getState() cannot ask the player
+     * directly. These are written on the main thread and read from anywhere,
+     * which costs nothing and cannot deadlock. Blocking on the main thread
+     * instead would risk exactly that, since the main thread is sometimes the
+     * caller.
+     */
+    private volatile double cachedPosition = 0;
+    private volatile double cachedDuration = 0;
+    private volatile boolean cachedPlaying = false;
+
+    /**
+     * Volume is two numbers, not one.
+     *
+     * The app sets a volume of its own, and it animates it: the sleep timer
+     * ramps it to nothing over half a minute. The fade-in at the start of a
+     * track is a separate thing happening at the same time. Holding one number
+     * would mean whichever wrote last won, and a sleep timer that faded out
+     * into a track change would jump back to full.
+     *
+     * So the app's volume and the fade are kept apart and multiplied. Either
+     * can move without destroying the other.
+     */
+    private volatile double userVolume = 1.0;
+    private volatile double fadeFactor = 1.0;
+
+    /** How often the fade-in steps. Smooth enough not to hear the steps. */
+    private static final long FADE_STEP_MS = 50;
+    private Runnable fadeStep;
+
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (player == null) return;
             double pos = player.getCurrentPosition() / 1000.0;
+            cachedPosition = pos;
             if (pos != lastTimeSent) {
                 lastTimeSent = pos;
                 Events e = events;
@@ -158,6 +193,7 @@ public class NativePlayer {
                     Events e = events;
                     if (e != null) e.onReady();
                 } else if (state == Player.STATE_ENDED) {
+                    cachedPlaying = false;
                     stopTicking();
                     Events e2 = events;
                     if (e2 != null) e2.onEnded();
@@ -165,6 +201,7 @@ public class NativePlayer {
             }
 
             @Override public void onIsPlayingChanged(boolean isPlaying) {
+                cachedPlaying = isPlaying;
                 if (isPlaying) startTicking(); else stopTicking();
                 Events e = events;
                 if (e != null) e.onPlayingChanged(isPlaying);
@@ -190,8 +227,9 @@ public class NativePlayer {
         long d = player.getDuration();
         if (d == C.TIME_UNSET || d <= 0) return;
         durationSent = true;
+        cachedDuration = d / 1000.0;
         Events e = events;
-        if (e != null) e.onDuration(d / 1000.0);
+        if (e != null) e.onDuration(cachedDuration);
     }
 
     private void startTicking() {
@@ -204,25 +242,53 @@ public class NativePlayer {
     }
 
     /**
+     * Run something on the main thread, whichever thread asked.
+     *
+     * ExoPlayer may only be touched from the main thread. Capacitor hands
+     * plugin calls to a background thread, so without this every play, pause
+     * and seek would raise "Player is accessed on the wrong thread" — which
+     * compiles perfectly and fails on the phone. Posting when already on the
+     * main thread would also reorder operations against one another, so the
+     * common case runs straight through.
+     */
+    private void onMain(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run();
+        else main.post(r);
+    }
+
+    /**
      * Point the player at a file. Nothing plays until play() is called, which
      * is how assigning to audio.src behaves and what the app expects: it sets
      * a source, then decides.
      */
-    public void load(String uri) {
-        ExoPlayer p = ensurePlayer();
-        durationSent = false;
-        lastTimeSent = -1;
-        stopTicking();
-        p.setMediaItem(MediaItem.fromUri(Uri.parse(uri)));
-        p.prepare();
+    public void load(final String uri, final double fadeInSeconds) {
+        onMain(new Runnable() { @Override public void run() {
+            ExoPlayer p = ensurePlayer();
+            durationSent = false;
+            lastTimeSent = -1;
+            cachedPosition = 0;
+            cachedDuration = 0;
+            stopTicking();
+            // Explicitly not carrying the last track's intent over. ExoPlayer
+            // would start the new file the moment it is ready if the old one
+            // was playing, where assigning to audio.src waits to be told.
+            p.setPlayWhenReady(false);
+            p.setMediaItem(MediaItem.fromUri(Uri.parse(uri)));
+            p.prepare();
+            startFadeIn(fadeInSeconds);
+        }});
     }
 
     public void play() {
-        ensurePlayer().setPlayWhenReady(true);
+        onMain(new Runnable() { @Override public void run() {
+            ensurePlayer().setPlayWhenReady(true);
+        }});
     }
 
     public void pause() {
-        if (player != null) player.setPlayWhenReady(false);
+        onMain(new Runnable() { @Override public void run() {
+            if (player != null) player.setPlayWhenReady(false);
+        }});
     }
 
     /**
@@ -230,25 +296,84 @@ public class NativePlayer {
      * next tick, because a seek bar that does not move under the thumb reads as
      * a frozen app — which is the very complaint this work is about.
      */
-    public void seek(double seconds) {
-        if (player == null) return;
-        player.seekTo((long) (seconds * 1000));
+    public void seek(final double seconds) {
+        // Answer before the seek, not after it. A seek bar that does not move
+        // under the thumb reads as a frozen app, which is one of the
+        // complaints this engine is for.
+        cachedPosition = seconds;
         lastTimeSent = seconds;
         Events e = events;
         if (e != null) e.onTime(seconds);
+        onMain(new Runnable() { @Override public void run() {
+            if (player != null) player.seekTo((long) (seconds * 1000));
+        }});
     }
 
-    public void setVolume(double v) {
-        ensurePlayer().setVolume((float) Math.max(0, Math.min(1, v)));
+    public void setVolume(final double v) {
+        userVolume = Math.max(0, Math.min(1, v));
+        onMain(new Runnable() { @Override public void run() { applyVolume(); }});
+    }
+
+    /** Main thread only. */
+    private void applyVolume() {
+        if (player == null) return;
+        double v = userVolume * fadeFactor;
+        player.setVolume((float) Math.max(0, Math.min(1, v)));
+    }
+
+    /**
+     * Fade the new track up from silence.
+     *
+     * This is what the app has always called crossfade, and it is worth being
+     * precise about: it only ever faded the incoming track IN. The outgoing one
+     * was not faded out, it was simply replaced. An earlier attempt at a true
+     * crossfade kept both tracks playing to fade between them, which meant
+     * reading two files at once and made skipping worse rather than better. So
+     * this reproduces what the setting has always done, and nothing more.
+     *
+     * Main thread only.
+     */
+    private void startFadeIn(double seconds) {
+        // Guarded: removeCallbacks(null) does not mean "remove nothing", and
+        // fadeStep is null until the first fade.
+        if (fadeStep != null) main.removeCallbacks(fadeStep);
+        if (seconds <= 0) {
+            fadeFactor = 1.0;
+            applyVolume();
+            return;
+        }
+        final long totalMs = (long) (seconds * 1000);
+        final long startedAt = android.os.SystemClock.uptimeMillis();
+        fadeFactor = 0.0;
+        applyVolume();
+        fadeStep = new Runnable() {
+            @Override public void run() {
+                long elapsed = android.os.SystemClock.uptimeMillis() - startedAt;
+                double p = totalMs <= 0 ? 1.0 : (double) elapsed / totalMs;
+                if (p >= 1.0) {
+                    fadeFactor = 1.0;
+                    applyVolume();
+                    return;
+                }
+                fadeFactor = p;
+                applyVolume();
+                main.postDelayed(this, FADE_STEP_MS);
+            }
+        };
+        main.postDelayed(fadeStep, FADE_STEP_MS);
     }
 
     /** Playback speed. Pitch is left alone, as the &lt;audio&gt; element does. */
-    public void setRate(double r) {
+    public void setRate(final double r) {
         if (r <= 0) return;
-        ensurePlayer().setPlaybackParameters(
-            new androidx.media3.common.PlaybackParameters((float) r));
+        onMain(new Runnable() { @Override public void run() {
+            ensurePlayer().setPlaybackParameters(
+                new androidx.media3.common.PlaybackParameters((float) r));
+        }});
     }
 
+    // The audio effects are their own synchronized object and do not touch the
+    // player, so these need no thread of their own.
     /** Band gains in decibels, in the order app.js keeps them. */
     public void setEqGains(double[] gains) { eq.setGains(gains); }
 
@@ -261,19 +386,13 @@ public class NativePlayer {
     /** Whether the device actually gave us a volume boost. */
     public boolean hasBooster() { return eq.hasBooster(); }
 
-    public double getPosition() {
-        return player == null ? 0 : player.getCurrentPosition() / 1000.0;
-    }
+    // These are asked for from Capacitor's background thread, so they read the
+    // cache rather than the player. See the note on the cached fields.
+    public double getPosition() { return cachedPosition; }
 
-    public double getDuration() {
-        if (player == null) return 0;
-        long d = player.getDuration();
-        return (d == C.TIME_UNSET || d < 0) ? 0 : d / 1000.0;
-    }
+    public double getDuration() { return cachedDuration; }
 
-    public boolean isPlaying() {
-        return player != null && player.isPlaying();
-    }
+    public boolean isPlaying() { return cachedPlaying; }
 
     /**
      * Give up the codec and the audio thread. Worth doing when the service
@@ -281,6 +400,14 @@ public class NativePlayer {
      * with holding things it is not using.
      */
     public void release() {
+        onMain(new Runnable() { @Override public void run() { releaseOnMain(); }});
+    }
+
+    private void releaseOnMain() {
+        // Guarded: removeCallbacks(null) does not mean "remove nothing", and
+        // fadeStep is null until the first fade.
+        if (fadeStep != null) main.removeCallbacks(fadeStep);
+        fadeFactor = 1.0;
         stopTicking();
         eq.release();
         if (player != null) {
@@ -289,5 +416,8 @@ public class NativePlayer {
         }
         durationSent = false;
         lastTimeSent = -1;
+        cachedPosition = 0;
+        cachedDuration = 0;
+        cachedPlaying = false;
     }
 }

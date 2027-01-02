@@ -46,6 +46,7 @@ describe('the next song is ready before you ask for it', () => {
       let currentSong = null, queue = [], isShuffled = ${shuffled}, repeatMode = '${repeat}';
       let preloadedUrl = '', preloadedSong = null;
       const audioPreload = { src: '', loads: 0, load() { this.loads++; } };
+      const audio = { nativeEngine: false };
       ${block('_queueIndexOf')}
       ${block('peekNextSong')}
       ${block('maybePreloadNext')}
@@ -280,6 +281,7 @@ describe('the transport buttons do not blend into each other', () => {
 describe('the stand-in player does not disable the preload', () => {
   function scope(extra) {
     return new Function(`
+      const audio = { nativeEngine: false };   // the web engine, as this test assumes
       let currentSong = null, queue = [], isShuffled = false, repeatMode = 'all';
       let preloadedUrl = '', preloadedSong = null;
       const audioPreload = { src: '', loads: 0, load() { this.loads++; } };

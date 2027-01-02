@@ -39,6 +39,7 @@ function makeAudio() {
 
   const audio = new Function('window', 'Promise', `
     const NATIVE_ENGINE = true;
+    const crossfadeDur = 2;
     const eqGains = [0, 0, 0, 0, 0];
     const loudInfo = () => ({ db: 0 });
     ${block('_nativeAudioPlugin')}
@@ -83,7 +84,10 @@ describe('setting a source', () => {
     h.emit('na_ready');
 
     h.audio.src = 'content://media/audio/42';
-    expect(h.called('open')[0][1]).toEqual({ uri: 'content://media/audio/42' });
+    expect(h.called('open')[0][1]).toEqual({
+      uri: 'content://media/audio/42',
+      fadeIn: 2,                      // the crossfade setting, which only ever faded in
+    });
     expect(h.audio.currentTime).toBe(0);
     expect(h.audio.duration).toBe(0);
     expect(h.audio.readyState).toBe(0);   // nothing loaded for the new file yet
@@ -341,6 +345,7 @@ describe('choosing the engine', () => {
   it('returns null when the plugin is absent rather than half a player', () => {
     const audio = new Function('window', `
       const NATIVE_ENGINE = true;
+      const crossfadeDur = 2;
       const eqGains = [0, 0, 0, 0, 0];
       const loudInfo = () => ({ db: 0 });
       ${block('_nativeAudioPlugin')}
@@ -354,5 +359,121 @@ describe('choosing the engine', () => {
 
   it('does not build a Web Audio graph around something that is not an element', () => {
     expect(block('initAudioCtx')).toMatch(/audio\.nativeEngine/);
+  });
+});
+
+describe('the fade-in the crossfade setting actually asks for', () => {
+  // Worth being precise: this setting has only ever faded the INCOMING track
+  // in. The outgoing one was replaced, not faded out. An earlier attempt at a
+  // true crossfade kept both playing and made skipping worse, so what is
+  // reproduced here is what the setting has always done and nothing more.
+
+  it('sends the fade length with the file', () => {
+    const h = makeAudio();
+    h.audio.src = 'content://x';
+    expect(h.called('open')[0][1].fadeIn).toBe(2);
+  });
+
+  it('is built from the app\'s own crossfade setting, not a second one', () => {
+    expect(app).toMatch(/fadeIn: crossfadeDur \|\| 0/);
+  });
+});
+
+describe('the preload is not left running against the native engine', () => {
+
+  it('skips it, because there is nothing to preload into', () => {
+    // audioPreload is a browser element the native player never reads. Left
+    // alone it would pull a whole file through the internal HTTP server this
+    // engine exists to stop using, competing with the song actually playing.
+    const touched = new Function(`
+      const audio = { nativeEngine: true };
+      let preloadedUrl = '', preloadedSong = null;
+      let loaded = false;
+      const audioPreload = { set src(v) { loaded = true; }, load() { loaded = true; } };
+      const peekNextSong = () => ({ id: 'n', url: 'u1' });
+      ${block('maybePreloadNext')}
+      maybePreloadNext();
+      return loaded;
+    `)();
+    expect(touched).toBe(false);
+  });
+
+  it('still preloads normally on the web engine', () => {
+    const touched = new Function(`
+      const audio = { nativeEngine: false };
+      let preloadedUrl = '', preloadedSong = null;
+      let loaded = false;
+      const audioPreload = { set src(v) { loaded = true; }, load() {} };
+      const peekNextSong = () => ({ id: 'n', url: 'u1' });
+      ${block('maybePreloadNext')}
+      maybePreloadNext();
+      return loaded;
+    `)();
+    expect(touched).toBe(true);
+  });
+});
+
+describe('the native side, where a bug would only show on a phone', () => {
+  const java = (f) => readFileSync(
+    new URL('../android/app/src/main/java/io/github/dathaze20/mymusic/' + f, import.meta.url), 'utf8');
+
+  it('never touches the player off the main thread', () => {
+    // Capacitor hands plugin calls to a background thread and ExoPlayer throws
+    // if touched from one. That compiles perfectly and fails on the device, so
+    // nothing here would have caught it but reading the code.
+    const p = java('NativePlayer.java');
+    expect(p).toMatch(/private void onMain\(Runnable r\)/);
+    expect(p).toMatch(/Looper\.myLooper\(\) == Looper\.getMainLooper\(\)/);
+    for (const m of ['load', 'play', 'pause', 'seek', 'setVolume', 'setRate']) {
+      const i = p.indexOf('public void ' + m + '(');
+      expect(i, `${m} is missing`).toBeGreaterThan(-1);
+      expect(p.slice(i, i + 420), `${m} does not go through onMain`).toMatch(/onMain\(/);
+    }
+  });
+
+  it('reads position and length from a cache, not from the player', () => {
+    // Reading ExoPlayer off the main thread throws just as writing does, and
+    // getState is asked from Capacitor's thread. Blocking instead could
+    // deadlock, since the main thread is sometimes the caller.
+    const p = java('NativePlayer.java');
+    expect(p).toMatch(/public double getPosition\(\) \{ return cachedPosition; \}/);
+    expect(p).toMatch(/public double getDuration\(\) \{ return cachedDuration; \}/);
+    expect(p).toMatch(/public boolean isPlaying\(\) \{ return cachedPlaying; \}/);
+    expect(p).toMatch(/private volatile double cachedPosition/);
+  });
+
+  it('keeps the app\'s volume and the fade apart, so neither clobbers the other', () => {
+    // The sleep timer animates the app's volume over half a minute. One shared
+    // number would mean a fade at a track change snapped it back to full.
+    const p = java('NativePlayer.java');
+    expect(p).toMatch(/private volatile double userVolume/);
+    expect(p).toMatch(/private volatile double fadeFactor/);
+    expect(p).toMatch(/userVolume \* fadeFactor/);
+  });
+
+  it('does not call removeCallbacks(null), which does not mean "nothing"', () => {
+    const p = java('NativePlayer.java');
+    // Every call must be guarded, so count rather than pattern-match around it.
+    const all = (p.match(/main\.removeCallbacks\(fadeStep\)/g) || []).length;
+    const guarded = (p.match(/if \(fadeStep != null\) main\.removeCallbacks\(fadeStep\)/g) || []).length;
+    expect(all).toBeGreaterThan(0);
+    expect(guarded).toBe(all);
+  });
+
+  it('does not let the last track\'s intent start the next one', () => {
+    // ExoPlayer would begin the new file the moment it is ready if the old one
+    // was playing; assigning to audio.src waits to be told.
+    expect(java('NativePlayer.java')).toMatch(/p\.setPlayWhenReady\(false\);\n\s*p\.setMediaItem/);
+  });
+
+  it('looks bands up by frequency instead of trusting their order', () => {
+    // The layout belongs to the device. Assuming band i would have the bass
+    // slider moving the treble on a phone that chose differently.
+    expect(java('NativeEq.java')).toMatch(/eq\.getBand\(FREQS\[i\] \* 1000\)/);
+  });
+
+  it('lets every audio effect fail without stopping the music', () => {
+    const e = java('NativeEq.java');
+    expect(e.match(/catch \(Exception/g).length).toBeGreaterThanOrEqual(5);
   });
 });

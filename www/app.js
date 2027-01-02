@@ -913,6 +913,12 @@ function peekNextSong() {
 }
 
 function maybePreloadNext() {
+  // With the native engine there is nothing to preload into. audioPreload is a
+  // browser <audio> element, and the native player never reads from it — so
+  // this would pull an entire file through the very internal HTTP server the
+  // native engine exists to stop using, competing with the song actually
+  // playing. ExoPlayer does its own buffering.
+  if (audio && audio.nativeEngine) return;
   var next = peekNextSong();
   if (!next || !next.url) return;
   if (preloadedUrl === next.url) return;
@@ -2470,7 +2476,10 @@ function createNativeAudio() {
     set src(v) {
       _src = v || '';
       st.currentTime = 0; st.duration = 0; st.readyState = 0; st.error = null;
-      if (_src) NA.open({ uri: _src }).catch(function() {});
+      // The crossfade setting has only ever faded the incoming track in — the
+      // outgoing one was replaced, not faded out. Sending the length here
+      // reproduces exactly that, through the one place a track is opened.
+      if (_src) NA.open({ uri: _src, fadeIn: crossfadeDur || 0 }).catch(function() {});
     },
     get currentSrc() { return _src; },
 
@@ -2515,7 +2524,9 @@ function createNativeAudio() {
       NA.pause().catch(function() {});
     },
 
-    load: function() { if (_src) NA.open({ uri: _src }).catch(function() {}); },
+    load: function() {
+      if (_src) NA.open({ uri: _src, fadeIn: crossfadeDur || 0 }).catch(function() {});
+    },
 
     addEventListener: function(type, fn) {
       (listeners[type] = listeners[type] || []).push(fn);
