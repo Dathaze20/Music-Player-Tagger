@@ -702,7 +702,56 @@ body {
   text-align: left;
 }
 .drawer-item:active { background: var(--bg-secondary); }
-.drawer-item .icon { color: var(--primary); font-size: 20px; }
+/* The icons are line drawings now, not emoji. Emoji are drawn by whichever
+   Android version the phone happens to run, in their own full colour, so the
+   menu arrived in gold, red and blue against a teal and charcoal app and
+   looked different on every device. These inherit the row's colour, stay on
+   palette, and are the same everywhere. Every label is untouched: the words
+   are what say what a row does, and the picture only ever helped you find it.
+   A fixed box keeps the labels in the column they were already in. */
+.drawer-item .icon {
+  color: var(--primary);
+  font-size: 20px;
+  width: 22px;
+  height: 22px;
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.drawer-item .icon svg { display: block; }
+#searchBtn { display: flex; align-items: center; justify-content: center; }
+
+/* The microphone, inside the search box at the right. A full 48x48 target --
+   it is shown only where Android has a recogniser to answer it, so a button
+   that is there always works. */
+.search-mic {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 48px;
+  height: 48px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary);
+  cursor: pointer;
+  border-radius: 50%;
+  transition: transform 0.12s cubic-bezier(0.34,1.56,0.64,1), background 0.12s;
+}
+.search-mic:active { transform: translateY(-50%) scale(0.88); background: rgba(255,255,255,0.10); }
+.search-mic.listening { color: #ff5f56; }
+.search-mic.hidden { display: none; }
 /* Explains a drawer row that needs explaining. Sits in the menu rather than in
    a tooltip so it can be read, and screenshotted, on a phone. */
 .drawer-note {
@@ -3663,27 +3712,62 @@ body.cf-ls .app { overflow: visible !important; }
    sideways under the thumb mid-cycle — and at 360px the longest label pushed
    the row off the edge of the screen. */
 .np-main-controls .np-pill {
-  width: 62px !important;
-  min-width: 62px !important;
-  max-width: 62px !important;
-  padding: 0 4px !important;
+  width: auto !important;
+  min-width: 6.2em !important;
+  max-width: none !important;
+  height: 48px !important;       /* Android's minimum touch target */
+  min-height: 48px !important;
+  padding: 0 16px !important;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.20);
+  background: rgba(255,255,255,0.07);
+  color: rgba(255,255,255,0.78);
+  font-size: 12px !important;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: transform 0.12s cubic-bezier(0.34,1.56,0.64,1),
+              background 0.12s, border-color 0.12s, color 0.12s;
 }
-/* The capsules are wider than the glyphs they replace, so the width comes back
-   from the gaps and from the controls row adopting the narrower side padding
-   the rest of the screen already uses. The seek bar gets slightly wider with
-   it, which is no loss. */
+/* Beside the transport they are a secondary control and sit smaller; on
+   their own row there is height to spare, so they take the full target. */
+/* No font-size of its own: Android scales WebView text with the system
+   setting, and _npFitModes has to measure the size actually rendered. */
+.np-main-controls .np-pill { height: 40px !important; min-height: 40px !important;
+  padding: 0 10px !important; }
+.np-main-controls .np-pill.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #04221f;
+  box-shadow: 0 0 14px rgba(0,200,190,0.40);
+}
+/* A press you can see as well as feel. The transport dips to 0.80; these are
+   settings rather than the music, so they dip less and lift their surface. */
+.np-main-controls .np-pill:active {
+  transform: scale(0.94);
+  background: rgba(255,255,255,0.16);
+}
+.np-main-controls .np-pill.active:active {
+  background: var(--primary);
+  filter: brightness(1.15);
+}
+
+/* With the capsules gone from the transport row it only holds three evenly
+   sized controls, so the side padding can go back to the screen's own. */
 .np-main-controls { gap: 9px; }
 .np-controls { padding-left: 12px; padding-right: 12px; }
 @media (max-width: 400px) {
-  .np-main-controls { gap: 6px; }
-  .np-main-controls .np-pill { font-size: 10.5px !important; }
-  /* 54px is still a comfortable touch target and buys the row the last few
-     pixels it needs on a narrow phone. */
-  .now-playing .np-skip,
-  .now-playing .np-main-controls button.np-skip {
-    width: 54px !important; min-width: 54px !important; max-width: 54px !important;
-    height: 54px !important; min-height: 54px !important; max-height: 54px !important;
-  }
+  .np-main-controls { gap: 14px; }
 }
 
 /* The title had a hamburger crowding it; with that gone it gets the room. */
@@ -3695,10 +3779,11 @@ body.cf-ls .app { overflow: visible !important; }
 @media (max-width: 340px) {
   .np-controls { padding-left: 10px; padding-right: 10px; }
   .np-main-controls { gap: 4px; }
-  .np-main-controls .np-pill {
-    width: 54px !important; min-width: 54px !important; max-width: 54px !important;
-    font-size: 10px !important; padding: 0 3px !important;
-  }
+  /* The capsules keep the width their words need -- a fixed 54px here was
+     the old crop-to-fit, and it cut "Repeat 1" in half on exactly the narrow
+     screens this block is for. The room comes from the transport below and,
+     if that is not enough, from _npFitControls scaling the whole row. */
+  .np-main-controls .np-pill { padding: 0 6px !important; }
   .now-playing .np-skip,
   .now-playing .np-main-controls button.np-skip {
     width: 48px !important; min-width: 48px !important; max-width: 48px !important;
@@ -4054,4 +4139,42 @@ body.cf-ls .app { overflow: visible !important; }
   background: rgba(240, 180, 41, 0.16);
   border: 1px solid var(--accent);
   color: var(--accent);
+}
+
+
+/* ── Touch targets ──────────────────────────────────────────────────────
+   Android asks for 48x48 and most of this screen was under it: the back
+   arrow and the overflow menu at 42 wide, the heart at 44, and the album
+   and artist names -- which are buttons that jump to that album or artist
+   -- at 16 and 17px tall. A 16px-tall target is a third of the minimum, and
+   missing it looks like the app ignoring you rather than like a near miss.
+
+   The names grow by padding, not by font size, so nothing moves visually;
+   the negative margin keeps the text block sitting where it did. */
+.now-playing #npClose,
+.now-playing #npMenuBtn {
+  width: 48px !important;
+  min-width: 48px !important;
+  height: 48px !important;
+  min-height: 48px !important;
+}
+.now-playing #npFav {
+  width: 48px !important;
+  min-width: 48px !important;
+  height: 48px !important;
+  min-height: 48px !important;
+}
+.now-playing #npAlbumBtn,
+.now-playing #npArtistBtn,
+.now-playing .np-header-album {
+  padding-top: 17px;
+  padding-bottom: 17px;
+  margin-top: -17px;
+  margin-bottom: -17px;
+  display: inline-block;
+}
+/* The seek bar is dragged, not tapped, but 44 is still under the line and
+   four more pixels cost nothing here. */
+.now-playing #npSeek {
+  height: 48px !important;
 }

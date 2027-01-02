@@ -62,12 +62,15 @@ function runExport({ songs, edits, playlists, profileName, profilePhoto, eq }) {
     'loadPlaylists', '_profileName', '_profilePhoto',
     'eqGains', 'crossfadeDur', 'loudLevel',
     'saveTextFileStreamed', 'showToast', '_exportStage', '_exportStageClear',
+    '_backupRecord', '_backupNoteRefresh',
     src + '\nreturn _doWriteBackup;'
   )(
     () => playlists, profileName, profilePhoto,
     eq.gains, eq.xfade, eq.loud,
     (name, mime, parts, done) => { captured = { name, mime, parts }; done(true, 'Downloads'); },
-    () => {}, () => {}, () => {}
+    () => {}, () => {}, () => {},
+    // The success path now also notes the date for the backup reminder.
+    () => {}, () => {}
   );
 
   fn(edits, Object.keys(edits), stats, Object.keys(stats), favList);

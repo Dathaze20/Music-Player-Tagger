@@ -7,6 +7,62 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.50
+
+- **The menu icons match the app now.** They were emoji, which Android draws
+  itself in its own colours — so the menu arrived in gold, red and blue
+  against a teal app, and looked different on every phone. They are line
+  drawings in the app's own colour now. Every word is exactly as it was.
+
+- **Buttons you can actually hit.** Android asks for 48x48 and most of the
+  Now Playing screen was under it. Worst were the album and artist names —
+  they are buttons that jump to that album or artist, and they were 16 pixels
+  tall. They are 48 now, grown by padding, so nothing looks any different.
+
+- **"Repeat 1" no longer gets cut off.** Both capsules were pinned to a fixed
+  62px, which is the exact width of that label and a crop of anything wider —
+  and Android makes text bigger when you turn the font size up. At 115% the
+  word was already being clipped. They take the width the words need now, both
+  the same so the play button stays dead centre, and where five controls no
+  longer fit a line the whole row scales together instead of cropping a word.
+  They stay beside the forward and back buttons at every size.
+
+- **Repeat, Shuffle and the heart buzz when pressed.** They were silent where
+  the transport buzzes, which reads as the tap not landing.
+
+- **Full screen when you turn the phone sideways.** Held that way the app is
+  something you look at from across a room, and the status bar was sitting on
+  top of the artwork taking a strip for the clock and the battery. Sideways it
+  now gets the whole screen; upright nothing changes. Swipe from the edge any
+  time to bring the bars back.
+
+- **A microphone in the search box.** Tap it, say a song, artist or album, and
+  it types what it heard — so you can fix a misheard word instead of saying it
+  again. It uses Android's own voice input, the dialog you already know, and
+  the button only appears on a phone that has it.
+
+- **Fixed: choosing a ringtone from Android's picker could hang.** The result
+  had nowhere to be delivered, so the app sat waiting for an answer that never
+  arrived.
+
+## v1.9.49
+
+- **The menu now says when you last backed up.** A line under Export Backup:
+  "Last backup: 5 days ago", or "about 2 months ago" once it has been a while.
+  It turns a colour you will notice once it is over a month old.
+
+- **And a nudge if it has been a month.** One quiet message, no more than once
+  a week, and it stops the moment you take a backup.
+
+  This is here because of what the WebView crash actually cost. The crash was
+  survivable; the two-month-old backup was not. A backup nobody is reminded of
+  goes stale quietly, and the bill only ever arrives on the worst possible day.
+
+  It stays out of your way: a line of text where you are already looking, and
+  a message you can ignore. Nothing to dismiss, and nothing on startup. If you
+  have just installed the app, or just updated after backing up faithfully for
+  months, the clock starts now rather than accusing you on day one.
+
 ## v1.9.48
 
 - **The app can now survive the thing that actually broke it.** Android System

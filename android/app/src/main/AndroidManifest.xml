@@ -23,6 +23,12 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
+        <!-- Without this Android 11 and up hides the speech recogniser from
+             the app, and resolveActivity reports none installed even on a
+             phone that has one. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <!-- Foreground service (required on all API levels) -->
