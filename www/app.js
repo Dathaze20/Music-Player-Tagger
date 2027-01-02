@@ -10551,6 +10551,59 @@ function searchAlbumMatches(q) {
   });
 }
 
+/**
+ * The microphone in the search box.
+ *
+ * Android's own recogniser does the listening, not the browser's: the Web
+ * Speech API in a WebView depends on which Chrome happens to be installed and
+ * does nothing at all where it is not, which is the worst way for a
+ * microphone to fail. The system dialog is also the one people already know.
+ *
+ * Hidden until Android confirms it has something to listen with, because a
+ * button that sometimes does nothing is worse than no button. That answer is
+ * asked for once and remembered.
+ *
+ * What comes back is typed into the box rather than searched straight off, so
+ * a word it misheard can be corrected instead of having to be said again. The
+ * search runs as though it had been typed, which means it goes through the
+ * same matching as everything else.
+ */
+var _micUsable = null;   // null = not asked yet
+
+function _wireSearchMic(input) {
+  var btn = document.getElementById('searchMicBtn');
+  if (!btn) return;
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative
+      || !NativeBridge.isNative() || !NativeBridge.listen) {
+    btn.classList.add('hidden');
+    return;
+  }
+  if (_micUsable === false) { btn.classList.add('hidden'); return; }
+  btn.classList.remove('hidden');
+
+  btn.onclick = function() {
+    if (btn.classList.contains('listening')) return;   // already listening
+    btn.classList.add('listening');
+    _haptic(35);
+    NativeBridge.listen('Say a song, artist or album').then(function(r) {
+      btn.classList.remove('listening');
+      if (!r || r.unavailable) {
+        // Remembered, so the button goes for good rather than failing again.
+        _micUsable = false;
+        btn.classList.add('hidden');
+        showToast('This phone has no voice input set up', 3000);
+        return;
+      }
+      _micUsable = true;
+      if (!r.heard || !r.text) return;   // cancelled, or nothing made out
+      input.value = r.text;
+      doSearch(r.text);
+      // Left focused so a misheard word can be fixed without saying it again.
+      input.focus();
+    });
+  };
+}
+
 function doSearch(q) {
   _searchQuery = q || '';
   if (!q) { render(); return; }
@@ -10777,6 +10830,7 @@ document.getElementById('searchBtn').onclick = function() {
     searchFilter = 'all';
     input.focus();
     input.oninput = function() { doSearch(input.value); };
+    _wireSearchMic(input);
     // Enter means "I have finished typing" — put the keyboard away so the
     // results are not left behind it.
     input.onkeydown = function(e) {

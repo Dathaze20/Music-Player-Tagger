@@ -43,7 +43,14 @@
     <div style="position:relative;">
       <input type="text" id="searchInput" placeholder="Search songs, artists, albums..."
         enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off"
-        style="width:100%;padding:10px 16px 10px 40px;background:var(--bg-secondary);border:none;border-radius:12px;color:var(--text);font-size:14px;outline:none;">
+        style="width:100%;padding:10px 52px 10px 40px;background:var(--bg-secondary);border:none;border-radius:12px;color:var(--text);font-size:14px;outline:none;">
+      <button id="searchMicBtn" class="search-mic hidden" aria-label="Search by voice" title="Search by voice">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor"
+             stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="2.5" width="6" height="11" rx="3"/>
+          <path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/>
+        </svg>
+      </button>
       <span style="position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--text-faint);display:flex;align-items:center;"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg></span>
     </div>
   </div>

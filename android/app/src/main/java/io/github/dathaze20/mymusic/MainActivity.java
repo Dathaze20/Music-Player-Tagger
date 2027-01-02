@@ -2,6 +2,7 @@ package io.github.dathaze20.mymusic;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
@@ -10,6 +11,9 @@ import android.view.ViewParent;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 
@@ -32,9 +36,49 @@ public class MainActivity extends BridgeActivity {
         });
 
         surviveWebViewCrashes();
+        applyFullScreen(getResources().getConfiguration());
 
         // A spoken request can be what started the app.
         handleVoiceIntent(getIntent());
+    }
+
+    /**
+     * Give the whole screen over to the music when the phone is turned.
+     *
+     * Held sideways this app is something you look at from across a room --
+     * the artwork and the lyrics on a TV -- and the status bar sits on top of
+     * it taking a strip of that for the time and the battery. Other apps lose
+     * it because they ask Android to; this one never asked, so the bar stayed.
+     *
+     * Only in landscape. Upright the app is something you hold and use, and
+     * hiding the clock and the signal there would be taking something away
+     * rather than giving the picture room. The bars come back with a swipe
+     * from the edge whenever they are wanted, and again the moment the phone
+     * is turned back.
+     */
+    private void applyFullScreen(Configuration cfg) {
+        try {
+            boolean sideways = cfg != null
+                && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE;
+            WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(
+                getWindow(), getWindow().getDecorView());
+            if (bars == null) return;
+            if (sideways) {
+                bars.setSystemBarsBehavior(WindowInsetsControllerCompat
+                    .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsetsCompat.Type.systemBars());
+            } else {
+                bars.show(WindowInsetsCompat.Type.systemBars());
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "could not change the system bars: " + e);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyFullScreen(newConfig);
     }
 
     private static final String TAG = "MyMusic";
