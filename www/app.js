@@ -1083,6 +1083,42 @@ function showToast(msg, duration) {
  */
 var _FILE_CHUNK_CHARS = 131072;   // ~128k characters a write
 
+/**
+ * Leave a trail through the export that survives the app being killed.
+ *
+ * When Android takes the app away there is nothing left to ask: no error, no
+ * toast, no log — it simply is not running any more, and from the outside
+ * every cause looks identical. localStorage is written synchronously to disk,
+ * so a note left here is still there at the next launch, and the last stage
+ * reached says where it stopped.
+ *
+ * Cleared the moment the backup succeeds, so a trail that is still present is
+ * by definition one that did not finish.
+ */
+var _EXPORT_STAGE_KEY = 'mymusic_export_stage';
+
+function _exportStage(stage, detail) {
+  try {
+    localStorage.setItem(_EXPORT_STAGE_KEY, JSON.stringify({
+      stage: stage,
+      detail: detail || null,
+      at: Date.now(),
+    }));
+  } catch (e) {}
+}
+
+function _exportStageClear() {
+  try { localStorage.removeItem(_EXPORT_STAGE_KEY); } catch (e) {}
+}
+
+/** What the last unfinished export got as far as, or null. */
+function _exportStageLast() {
+  try {
+    var raw = localStorage.getItem(_EXPORT_STAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
 function saveTextFileStreamed(fileName, mimeType, parts, onDone) {
   if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative()
       || !NativeBridge.fileBegin) {
@@ -11218,84 +11254,125 @@ _renderProfile();
 
 document.getElementById('exportBackupBtn').onclick = function() {
   toggleDrawer(false);
-  loadAllEdits().then(function(editsMap) {
-    var favList = songs.filter(function(s) { return s.fav; }).map(function(s) {
-      return { fn: s.fn, title: s.title, artist: s.artist || '' };
-    });
-    // How often and how recently each song has been played. These live on the
-    // song records rather than in the edits store, so a backup without them
-    // restored every tag you had fixed and still came back with "Most played"
-    // empty. Keyed the same way edits are, so the same song is found again.
-    var stats = Object.create(null);
-    songs.forEach(function(s) {
-      if (!s.playCount && !s.lastPlayed) return;
-      var key = s.contentUri || s.fn;
-      if (!key) return;
-      stats[key] = { playCount: s.playCount || 0, lastPlayed: s.lastPlayed || 0 };
-    });
-    var data = {
-      // 2 adds `stats`, 3 adds `eq`. Older files still import — everything in
-      // them is read the same way, and what they predate is simply absent.
-      version: 3,
-      exported: new Date().toISOString(),
-      profileName: _profileName,
-      profilePhoto: _profilePhoto || '',
-      playlists: loadPlaylists(),
-      favorites: favList,
-      edits: editsMap,
-      stats: stats,
-      // The equaliser, the crossfade length and the volume boost. These were
-      // the one thing a restored backup could not bring back, which mattered
-      // most in the case a backup is for: the app set up again from scratch,
-      // everything else returned, and the sound not as it was.
-      eq: { gains: eqGains.slice(), xfade: crossfadeDur, loud: loudLevel },
-    };
-    var fileName = 'my-music-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-    // Written in pieces. `edits` and `stats` hold one entry per song touched,
-    // so on a large library they are nearly all of the file -- they go out in
-    // batches of keys rather than as one value, and nothing here ever holds
-    // the finished backup. See saveTextFileStreamed.
-    var parts = [];
-    parts.push(function() {
-      var head = {};
-      for (var k in data) {
-        if (k === 'edits' || k === 'stats') continue;
-        head[k] = data[k];
-      }
-      var h = JSON.stringify(head);
-      return h.slice(0, h.length - 1) + ',\"edits\":{';   // drop the closing brace
-    });
-    function mapParts(obj, keys) {
-      for (var i = 0; i < keys.length; i += 200) {
-        (function(start) {
-          parts.push(function() {
-            var out = '';
-            var end = Math.min(start + 200, keys.length);
-            for (var j = start; j < end; j++) {
-              if (j > 0) out += ',';
-              out += JSON.stringify(keys[j]) + ':' + JSON.stringify(obj[keys[j]]);
-            }
-            return out;
-          });
-        })(i);
-      }
-    }
-    mapParts(editsMap, Object.keys(editsMap));
-    parts.push(function() { return '},\"stats\":{'; });
-    mapParts(stats, Object.keys(stats));
-    parts.push(function() { return '}}'; });
 
-    saveTextFileStreamed(fileName, 'application/json', parts, function(ok, where) {
-      if (ok) {
-        showToast('Backup saved to ' + where + ' \u2014 '
-          + Object.keys(editsMap).length + ' edits, ' + favList.length + ' favorites, '
-          + Object.keys(stats).length + ' play counts', 4000);
-      } else {
-        showToast('Backup failed \u2014 ' + where, 4000);
-      }
-    });
-  }).catch(function() {
-    showToast('Backup failed \u2014 could not read your saved edits', 4000);
+  // Every stage leaves a note that survives the app being killed, because
+  // when Android takes the app away there is nothing left to ask. See
+  // _exportStage. The numbers go in too: they are the only way to know how
+  // large any of this actually is on a real library rather than guessing.
+  _exportStage('starting');
+
+  // The edits are already here. loadAllEdits() used to be called at this
+  // point, which walked every record in the store and built a second complete
+  // copy of the lot -- on top of _editsMap, which is a live mirror of exactly
+  // the same data, kept up to date as edits are saved and removed. On a large
+  // library that walk is thousands of records deserialised one at a time on
+  // the main thread: the freeze, and the memory, both before a single byte is
+  // written. Reading what is already in hand costs neither.
+  var editsMap = _editsMap;
+  var editKeys = Object.keys(editsMap);
+  _exportStage('edits read', editKeys.length + ' edits');
+
+  // Yield between stages. Each of these walks the whole library, and doing
+  // them back to back holds the main thread long enough for Android to decide
+  // the app has stopped responding.
+  setTimeout(function() {
+    try {
+      var favList = songs.filter(function(s) { return s.fav; }).map(function(s) {
+        return { fn: s.fn, title: s.title, artist: s.artist || '' };
+      });
+      _exportStage('favourites built', favList.length + ' favourites');
+
+      setTimeout(function() {
+        try {
+          // How often and how recently each song has been played. These live on
+          // the song records rather than in the edits store, so a backup without
+          // them restored every tag you had fixed and still came back with
+          // "Most played" empty. Keyed the same way edits are.
+          var stats = Object.create(null);
+          songs.forEach(function(s) {
+            if (!s.playCount && !s.lastPlayed) return;
+            var key = s.contentUri || s.fn;
+            if (!key) return;
+            stats[key] = { playCount: s.playCount || 0, lastPlayed: s.lastPlayed || 0 };
+          });
+          var statKeys = Object.keys(stats);
+          _exportStage('play counts built', statKeys.length + ' counts');
+
+          setTimeout(function() {
+            _doWriteBackup(editsMap, editKeys, stats, statKeys, favList);
+          }, 0);
+        } catch (err) {
+          _exportStage('failed building play counts', String(err && err.message));
+          showToast('Backup failed \u2014 could not read your play counts', 4000);
+        }
+      }, 0);
+    } catch (err) {
+      _exportStage('failed building favourites', String(err && err.message));
+      showToast('Backup failed \u2014 could not read your favourites', 4000);
+    }
+  }, 0);
+};
+
+function _doWriteBackup(editsMap, editKeys, stats, statKeys, favList) {
+  var head = {
+    // 2 adds `stats`, 3 adds `eq`. Older files still import -- everything in
+    // them is read the same way, and what they predate is simply absent.
+    version: 3,
+    exported: new Date().toISOString(),
+    profileName: _profileName,
+    profilePhoto: _profilePhoto || '',
+    playlists: loadPlaylists(),
+    favorites: favList,
+    // The equaliser, the crossfade length and the volume boost. These were the
+    // one thing a restored backup could not bring back, which mattered most in
+    // the case a backup is for: the app set up again from scratch, everything
+    // else returned, and the sound not as it was.
+    eq: { gains: eqGains.slice(), xfade: crossfadeDur, loud: loudLevel },
+  };
+
+  var fileName = 'my-music-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+
+  // Written in pieces. `edits` and `stats` hold one entry per song touched, so
+  // on a large library they are nearly all of the file -- they go out in
+  // batches of keys rather than as one value, and nothing here ever holds the
+  // finished backup. See saveTextFileStreamed.
+  var parts = [];
+  parts.push(function() {
+    var h = JSON.stringify(head);
+    _exportStage('header built', h.length + ' chars');
+    return h.slice(0, h.length - 1) + ',"edits":{';   // drop the closing brace
+  });
+  function mapParts(obj, keys) {
+    for (var i = 0; i < keys.length; i += 200) {
+      (function(start) {
+        parts.push(function() {
+          var out = '';
+          var end = Math.min(start + 200, keys.length);
+          for (var j = start; j < end; j++) {
+            if (j > 0) out += ',';
+            out += JSON.stringify(keys[j]) + ':' + JSON.stringify(obj[keys[j]]);
+          }
+          return out;
+        });
+      })(i);
+    }
+  }
+  mapParts(editsMap, editKeys);
+  parts.push(function() { return '},"stats":{'; });
+  mapParts(stats, statKeys);
+  parts.push(function() { return '}}'; });
+
+  _exportStage('writing', parts.length + ' pieces');
+  saveTextFileStreamed(fileName, 'application/json', parts, function(ok, where) {
+    if (ok) {
+      _exportStageClear();
+      showToast('Backup saved to ' + where + ' \u2014 '
+        + editKeys.length + ' edits, ' + favList.length + ' favorites, '
+        + statKeys.length + ' play counts', 4000);
+    } else {
+      _exportStage('failed writing', String(where));
+      showToast('Backup failed \u2014 ' + where, 4000);
+    }
   });
 };
 
@@ -12477,6 +12554,22 @@ restoreUIState();
 // What it is meant to do, and does: the icon, about a second of rendering,
 // then the library.
 render();
+
+/**
+ * Say so if the last backup never finished.
+ *
+ * A backup that ends with Android closing the app leaves no error behind and
+ * no message on screen -- the app is simply gone, and every cause looks the
+ * same from the outside. The trail written during the export survives that,
+ * so the stage it reached is still here at the next launch. Shown once, then
+ * cleared, so it cannot nag after a later backup has worked.
+ */
+setTimeout(function() {
+  var last = _exportStageLast();
+  if (!last || !last.stage) return;
+  showToast('Last backup did not finish \u2014 it stopped at: ' + last.stage
+    + (last.detail ? ' (' + last.detail + ')' : ''), 9000);
+}, 4000);
 
 // Load edits store first so they're ready to apply on top of any data source.
 // Then load the library from IDB (full metadata, no quota cap) and apply edits on top.

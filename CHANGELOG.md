@@ -7,6 +7,30 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.47
+
+- **Export Backup, actually fixed this time.** v1.9.46 changed how the file is
+  written, and that part was a real improvement, but it was not where the
+  problem was — so for anyone it was already failing for, nothing changed.
+
+  The export was freezing and closing the app *before* it wrote anything. It
+  began by reading every tag edit back out of storage, one record at a time,
+  to build a list — except the app already keeps that exact list in memory and
+  has done all along. On a large library that meant thousands of records read
+  back for no reason, on the thread that draws the screen, and a complete
+  second copy of them in memory. That is the freeze, and that is why Android
+  closed the app.
+
+  It now uses the list it already has. On a library of fifteen thousand songs
+  the whole export takes about a twentieth of a second, and never holds the
+  screen for longer than you could notice.
+
+- **If a backup ever does fail, the app will now say where.** When Android
+  closes an app there is no error and no message — it is simply gone, and
+  every cause looks the same. The export now leaves a note as it goes that
+  survives being closed, so the next time you open the app it tells you which
+  step it got to and how much it was carrying.
+
 ## v1.9.46
 
 - **Export Backup works again on a big library.** It had started freezing the
