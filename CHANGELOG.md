@@ -7,6 +7,30 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.46
+
+- **Export Backup works again on a big library.** It had started freezing the
+  app and closing it. Nothing was broken and nothing was lost — the backup had
+  simply grown past what the old way of saving could carry.
+
+  The whole backup was being handed over to Android in one piece, and that one
+  piece ended up existing four times over at the same moment. A few megabytes
+  of backup turned into tens of megabytes of memory all at once, and on a phone
+  already holding a large library there wasn't room. It didn't fail politely:
+  the app stopped responding and Android closed it.
+
+  It now writes the file in small pieces instead, so the size of your library
+  stops mattering. The backup file itself is exactly the same as before.
+
+  This was always going to happen eventually, and to whoever had the most in
+  their library — every song you tag and every song you play adds something to
+  the backup.
+
+  Backups you already have are untouched and still work. If a save does fail
+  now, the half-written file is thrown away rather than left behind, because a
+  backup that stops halfway would restore quietly and leave out everything
+  after the break.
+
 ## v1.9.45
 
 - **A backup now saves your sound settings too.** The equaliser, the crossfade

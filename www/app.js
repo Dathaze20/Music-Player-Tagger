@@ -1064,6 +1064,59 @@ function showToast(msg, duration) {
 // plugin instead. The blob path is kept for running in a normal browser.
 // onDone(ok, whereOrError) always fires, so callers never claim a silent failure
 // was a success.
+/**
+ * Write a file from pieces, so nothing ever exists whole.
+ *
+ * `parts` is an array of functions, each returning a small piece of the file
+ * in order. They are called one at a time and the result is written out, so
+ * the largest thing in memory is one piece rather than the finished file.
+ *
+ * This exists because Export Backup stopped working on a large library, and
+ * not because anything broke: the backup simply grew past what the old path
+ * could carry. That path took the finished text in a single call, and the same
+ * content then existed four times at once -- the string here, the escaped copy
+ * made to carry it across, the Java String that arrives at two bytes a
+ * character, and the byte array written out. A few megabytes of backup became
+ * tens of megabytes of live allocation, on a phone already holding the
+ * library. It did not fail cleanly: the app stopped responding and Android
+ * took it away, which is what being kicked out looks like from the outside.
+ */
+var _FILE_CHUNK_CHARS = 131072;   // ~128k characters a write
+
+function saveTextFileStreamed(fileName, mimeType, parts, onDone) {
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative()
+      || !NativeBridge.fileBegin) {
+    // In a browser there is no bridge to spare, so build it and save normally.
+    var whole = '';
+    for (var i = 0; i < parts.length; i++) whole += parts[i]();
+    saveTextFile(fileName, whole, mimeType, onDone);
+    return;
+  }
+  NativeBridge.fileBegin(fileName, mimeType).then(function(r) {
+    var token = r && r.token;
+    if (!token) throw new Error('could not start the file');
+    var i = 0, buf = '';
+    function step() {
+      while (i < parts.length && buf.length < _FILE_CHUNK_CHARS) buf += parts[i++]();
+      if (!buf) {
+        return NativeBridge.fileEnd(token).then(function(e) {
+          onDone(true, (e && e.path) || ('Downloads/' + fileName));
+        });
+      }
+      var chunk = buf;
+      buf = '';
+      return NativeBridge.fileChunk(token, chunk).then(step);
+    }
+    return step().catch(function(err) {
+      // A backup that stopped halfway is worse than none: it would restore
+      // quietly and leave out everything after the point it failed.
+      return NativeBridge.fileAbort(token).then(function() { throw err; });
+    });
+  }).catch(function(err) {
+    onDone(false, (err && err.message) ? err.message : 'could not save file');
+  });
+}
+
 function saveTextFile(fileName, text, mimeType, onDone) {
   if (typeof NativeBridge !== 'undefined' && NativeBridge.isNative()) {
     NativeBridge.saveToDownloads(fileName, text, mimeType).then(function(r) {
@@ -11198,7 +11251,41 @@ document.getElementById('exportBackupBtn').onclick = function() {
       eq: { gains: eqGains.slice(), xfade: crossfadeDur, loud: loudLevel },
     };
     var fileName = 'my-music-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-    saveTextFile(fileName, JSON.stringify(data), 'application/json', function(ok, where) {
+    // Written in pieces. `edits` and `stats` hold one entry per song touched,
+    // so on a large library they are nearly all of the file -- they go out in
+    // batches of keys rather than as one value, and nothing here ever holds
+    // the finished backup. See saveTextFileStreamed.
+    var parts = [];
+    parts.push(function() {
+      var head = {};
+      for (var k in data) {
+        if (k === 'edits' || k === 'stats') continue;
+        head[k] = data[k];
+      }
+      var h = JSON.stringify(head);
+      return h.slice(0, h.length - 1) + ',\"edits\":{';   // drop the closing brace
+    });
+    function mapParts(obj, keys) {
+      for (var i = 0; i < keys.length; i += 200) {
+        (function(start) {
+          parts.push(function() {
+            var out = '';
+            var end = Math.min(start + 200, keys.length);
+            for (var j = start; j < end; j++) {
+              if (j > 0) out += ',';
+              out += JSON.stringify(keys[j]) + ':' + JSON.stringify(obj[keys[j]]);
+            }
+            return out;
+          });
+        })(i);
+      }
+    }
+    mapParts(editsMap, Object.keys(editsMap));
+    parts.push(function() { return '},\"stats\":{'; });
+    mapParts(stats, Object.keys(stats));
+    parts.push(function() { return '}}'; });
+
+    saveTextFileStreamed(fileName, 'application/json', parts, function(ok, where) {
       if (ok) {
         showToast('Backup saved to ' + where + ' \u2014 '
           + Object.keys(editsMap).length + ' edits, ' + favList.length + ' favorites, '

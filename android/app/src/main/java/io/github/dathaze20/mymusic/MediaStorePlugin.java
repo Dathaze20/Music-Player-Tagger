@@ -448,6 +448,135 @@ public class MediaStorePlugin extends Plugin {
      * actually find it, and returns the path so the UI can say where it went.
      */
     @PluginMethod
+    /**
+     * Writing a large file without ever holding it whole.
+     *
+     * saveToDownloads below takes the finished text in one call, and for a
+     * backup of a large library that is the wrong shape. The same content
+     * exists four times over at the peak: the string in the web layer, the
+     * escaped copy Capacitor makes to carry it across, the Java String that
+     * arrives (two bytes a character, so double again), and the byte array
+     * getBytes() returns. A few megabytes of backup becomes tens of megabytes
+     * of live allocation on a phone that may have four gigabytes in total and
+     * is already holding the library. It does not fail cleanly when it fails:
+     * the app stops responding and Android takes it away.
+     *
+     * So the file is opened once, written in pieces, and closed. No piece is
+     * large, nothing is held, and the size of the backup stops mattering.
+     */
+    private static final java.util.Map<String, OutputStream> OPEN_FILES =
+        java.util.Collections.synchronizedMap(new java.util.HashMap<String, OutputStream>());
+    private static final java.util.Map<String, Uri> OPEN_URIS =
+        java.util.Collections.synchronizedMap(new java.util.HashMap<String, Uri>());
+    private static final java.util.Map<String, String> OPEN_PATHS =
+        java.util.Collections.synchronizedMap(new java.util.HashMap<String, String>());
+    private static int fileTokenSeq = 0;
+
+    @PluginMethod
+    public void fileBegin(PluginCall call) {
+        String fileName = call.getString("fileName", "");
+        String mime     = call.getString("mimeType", "text/plain");
+        if (fileName == null || fileName.isEmpty()) { call.reject("No fileName"); return; }
+        if (mime == null || mime.isEmpty()) mime = "text/plain";
+        try {
+            ContentResolver cr = getContext().getContentResolver();
+            String token = "f" + (++fileTokenSeq) + "_" + System.currentTimeMillis();
+            String shownPath;
+            OutputStream os;
+
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                cv.put(MediaStore.Downloads.MIME_TYPE,    mime);
+                // Stays pending until fileEnd, so a write cut short never
+                // leaves a half-written backup looking like a whole one.
+                cv.put(MediaStore.Downloads.IS_PENDING,   1);
+                Uri outUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (outUri == null) { call.reject("Could not create file in Downloads"); return; }
+                os = cr.openOutputStream(outUri);
+                if (os == null) { call.reject("Could not open Downloads file"); return; }
+                OPEN_URIS.put(token, outUri);
+                shownPath = "Downloads/" + fileName;
+            } else {
+                File dir = android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS);
+                if (!dir.exists() && !dir.mkdirs()) { call.reject("Could not open Downloads folder"); return; }
+                File out = new File(dir, fileName);
+                os = new FileOutputStream(out);
+                shownPath = out.getAbsolutePath();
+            }
+
+            OPEN_FILES.put(token, os);
+            OPEN_PATHS.put(token, shownPath);
+            JSObject r = new JSObject();
+            r.put("token", token);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("Could not start file: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void fileChunk(PluginCall call) {
+        String token = call.getString("token", "");
+        String text  = call.getString("text", "");
+        if (text == null) text = "";
+        OutputStream os = OPEN_FILES.get(token);
+        if (os == null) { call.reject("No open file"); return; }
+        try {
+            os.write(text.getBytes(StandardCharsets.UTF_8));
+            call.resolve();
+        } catch (Exception e) {
+            closeFile(token, false);
+            call.reject("Could not write: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void fileEnd(PluginCall call) {
+        String token = call.getString("token", "");
+        String path  = OPEN_PATHS.get(token);
+        if (OPEN_FILES.get(token) == null) { call.reject("No open file"); return; }
+        try {
+            closeFile(token, true);
+            JSObject r = new JSObject();
+            r.put("path", path == null ? "Downloads" : path);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("Could not finish file: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void fileAbort(PluginCall call) {
+        closeFile(call.getString("token", ""), false);
+        call.resolve();
+    }
+
+    /** Close and either publish or remove. Never throws. */
+    private void closeFile(String token, boolean keep) {
+        OutputStream os = OPEN_FILES.remove(token);
+        Uri uri = OPEN_URIS.remove(token);
+        OPEN_PATHS.remove(token);
+        try { if (os != null) { os.flush(); os.close(); } } catch (Exception ignored) {}
+        try {
+            ContentResolver cr = getContext().getContentResolver();
+            if (uri != null) {
+                if (keep) {
+                    ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.Downloads.IS_PENDING, 0);
+                    cr.update(uri, cv, null, null);
+                } else {
+                    // A backup that was never finished is worse than none: it
+                    // would restore quietly and leave out whatever came after
+                    // the failure.
+                    cr.delete(uri, null, null);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @PluginMethod
     public void saveToDownloads(PluginCall call) {
         String fileName = call.getString("fileName", "");
         String text     = call.getString("text", "");
