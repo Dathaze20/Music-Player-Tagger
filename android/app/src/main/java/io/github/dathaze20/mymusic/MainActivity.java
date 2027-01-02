@@ -1,9 +1,17 @@
 package io.github.dathaze20.mymusic;
 
+import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
     @Override
@@ -24,8 +32,81 @@ public class MainActivity extends BridgeActivity {
             }
         });
 
+        surviveWebViewCrashes();
+
         // A spoken request can be what started the app.
         handleVoiceIntent(getIntent());
+    }
+
+    private static final String TAG = "MyMusic";
+    /** The same store MediaStorePlugin uses, so the page reads it from one place. */
+    static final String CRASH_PREFS = "muzio_prefs";
+
+    /**
+     * Come back from a WebView crash instead of disappearing with it.
+     *
+     * Android System WebView updates itself through the Play Store, without
+     * asking and without being visible. This app is built on it, so when one
+     * of those updates is bad the app crashes -- and Android then offers to
+     * roll the update back, which is its own hazard: going backwards can
+     * leave storage written by the newer version unreadable. That is how
+     * months of tags were lost here. Not a bug in this app, but a component
+     * underneath it moving while nobody was looking.
+     *
+     * The renderer dying need not take the app with it. Capacitor already
+     * asks its listeners whether the crash was handled and passes the answer
+     * back to Android; nothing answered, so the default of "no" stood and the
+     * process was killed. Answering yes and returning with a fresh WebView
+     * turns a crash, a recovery dialog and a rollback into a blink.
+     *
+     * The dead WebView can never be used again -- touching it after this
+     * throws -- so it leaves the view tree and is destroyed before the
+     * activity starts afresh.
+     */
+    private void surviveWebViewCrashes() {
+        if (getBridge() == null) return;
+        getBridge().addWebViewListener(new WebViewListener() {
+            @Override
+            public boolean onRenderProcessGone(WebView webView, RenderProcessGoneDetail detail) {
+                // didCrash() tells a genuine crash from the system reclaiming
+                // memory. Both arrive here; only one is a fault.
+                boolean crashed = true;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail != null) {
+                    try { crashed = detail.didCrash(); } catch (Exception ignored) {}
+                }
+                Log.w(TAG, "WebView renderer gone (crashed=" + crashed + "), restarting");
+                noteWebViewCrash(MainActivity.this, crashed);
+
+                try {
+                    ViewParent parent = webView.getParent();
+                    if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(webView);
+                    webView.destroy();
+                } catch (Exception ignored) {}
+
+                try {
+                    Intent again = new Intent(MainActivity.this, MainActivity.class);
+                    again.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(again);
+                } catch (Exception e) {
+                    Log.w(TAG, "could not restart after the renderer died: " + e);
+                }
+                finish();
+
+                // The whole point: say this was handled, so Android neither
+                // kills the process nor offers to roll WebView back.
+                return true;
+            }
+        });
+    }
+
+    /** Leave a note so the page can say what happened once it is back. */
+    static void noteWebViewCrash(Context ctx, boolean crashed) {
+        try {
+            ctx.getSharedPreferences(CRASH_PREFS, Context.MODE_PRIVATE).edit()
+                .putLong("webview_crash_at", System.currentTimeMillis())
+                .putBoolean("webview_crash_did_crash", crashed)
+                .apply();
+        } catch (Exception ignored) {}
     }
 
     /**

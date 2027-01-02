@@ -42,44 +42,37 @@ function block(marker) {
 }
 
 /**
- * Run the real Export Backup handler with stubs and collect the pieces it
- * would have written, without touching a file.
+ * Run the real backup writer with stubs and collect the pieces it would have
+ * written, without touching a file.
  */
 function runExport({ songs, edits, playlists, profileName, profilePhoto, eq }) {
-  const handler = block("document.getElementById('exportBackupBtn').onclick");
+  const src = block('function _doWriteBackup');
   let captured = null;
 
-  const fn = new Function(
-    'document', 'toggleDrawer', 'loadAllEdits', 'songs', 'loadPlaylists',
-    '_profileName', '_profilePhoto', 'eqGains', 'crossfadeDur', 'loudLevel',
-    'saveTextFileStreamed', 'saveTextFile', 'showToast', 'capture',
-    handler.replace(
-      "document.getElementById('exportBackupBtn').onclick = function()",
-      'return (function()') + ');'
-  );
+  const stats = Object.create(null);
+  songs.forEach((s) => {
+    if (!s.playCount && !s.lastPlayed) return;
+    const key = s.contentUri || s.fn;
+    if (key) stats[key] = { playCount: s.playCount || 0, lastPlayed: s.lastPlayed || 0 };
+  });
+  const favList = songs.filter((s) => s.fav)
+    .map((s) => ({ fn: s.fn, title: s.title, artist: s.artist || '' }));
 
-  const doc = { getElementById: () => ({}) };
-  const run = fn(
-    doc,
-    () => {},
-    () => Promise.resolve(edits),
-    songs,
-    () => playlists,
-    profileName,
-    profilePhoto,
+  const fn = new Function(
+    'loadPlaylists', '_profileName', '_profilePhoto',
+    'eqGains', 'crossfadeDur', 'loudLevel',
+    'saveTextFileStreamed', 'showToast', '_exportStage', '_exportStageClear',
+    src + '\nreturn _doWriteBackup;'
+  )(
+    () => playlists, profileName, profilePhoto,
     eq.gains, eq.xfade, eq.loud,
     (name, mime, parts, done) => { captured = { name, mime, parts }; done(true, 'Downloads'); },
-    () => { throw new Error('should not take the whole-string path'); },
-    () => {},
-    null
+    () => {}, () => {}, () => {}
   );
 
-  run();
-  // loadAllEdits resolves on a microtask, so the pieces are not there yet.
-  return Promise.resolve().then(() => Promise.resolve()).then(() => {
-    if (!captured) throw new Error('the export never reached the writer');
-    return captured;
-  });
+  fn(edits, Object.keys(edits), stats, Object.keys(stats), favList);
+  if (!captured) throw new Error('the export never reached the writer');
+  return Promise.resolve(captured);
 }
 
 const FIXTURE = (n) => {
@@ -282,5 +275,99 @@ describe('the streaming writer', () => {
     const r = await new Promise((res) => run('f.json', 'application/json', [() => 'x'], (ok, w) => res({ ok, w })));
     expect(r.ok).toBe(false);
     expect(r.w).toMatch(/no room/);
+  });
+});
+
+describe('the export no longer re-reads what it already has', () => {
+
+  /** Code with the comments taken out, so a comment cannot satisfy a test. */
+  function code(src) {
+    return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  }
+
+  it('does not walk the edits store again', () => {
+    // _editsMap is a live mirror of the same records, kept up to date as
+    // edits are saved and removed. Walking the store again deserialised
+    // thousands of records one at a time on the main thread and built a
+    // second complete copy -- the freeze and the memory, both before a single
+    // byte was written.
+    const handler = code(block("document.getElementById('exportBackupBtn').onclick"));
+    expect(handler).not.toMatch(/loadAllEdits\(/);
+    expect(handler).toMatch(/var editsMap = _editsMap;/);
+  });
+
+  it('still loads the store once at startup, which is where it belongs', () => {
+    expect(SRC).toMatch(/loadAllEdits\(\)\.then\(function\(edits\) \{\s*\n\s*_editsMap = edits;/);
+  });
+
+  it('lets the screen breathe between stages', () => {
+    // Each stage walks the whole library; back to back they hold the main
+    // thread long enough for Android to decide the app has stopped.
+    const handler = block("document.getElementById('exportBackupBtn').onclick");
+    expect((handler.match(/setTimeout\(function\(\) \{/g) || []).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('records each stage, with numbers', () => {
+    const handler = block("document.getElementById('exportBackupBtn').onclick");
+    expect(handler).toMatch(/_exportStage\('starting'\)/);
+    expect(handler).toMatch(/_exportStage\('edits read', editKeys\.length/);
+    expect(handler).toMatch(/_exportStage\('favourites built', favList\.length/);
+    expect(handler).toMatch(/_exportStage\('play counts built', statKeys\.length/);
+    const writer = block('function _doWriteBackup');
+    expect(writer).toMatch(/_exportStage\('writing', parts\.length/);
+  });
+
+  it('clears the trail only on success', () => {
+    const writer = block('function _doWriteBackup');
+    const ok = writer.slice(writer.indexOf('if (ok)'), writer.indexOf('} else {'));
+    expect(ok).toMatch(/_exportStageClear\(\)/);
+    const bad = writer.slice(writer.indexOf('} else {'));
+    expect(bad).not.toMatch(/_exportStageClear\(\)/);
+    expect(bad).toMatch(/_exportStage\('failed writing'/);
+  });
+});
+
+describe('the trail that survives being killed', () => {
+
+  function breadcrumbs() {
+    const store = {};
+    const ls = {
+      setItem: (k, v) => { store[k] = String(v); },
+      getItem: (k) => (k in store ? store[k] : null),
+      removeItem: (k) => { delete store[k]; },
+    };
+    const src = block('function _exportStage') + '\n'
+      + block('function _exportStageClear') + '\n'
+      + block('function _exportStageLast');
+    const fns = new Function('localStorage', '_EXPORT_STAGE_KEY',
+      src + '\nreturn { set: _exportStage, clear: _exportStageClear, last: _exportStageLast };'
+    )(ls, 'k');
+    return { ...fns, store };
+  }
+
+  it('remembers the stage and the detail', () => {
+    const b = breadcrumbs();
+    b.set('play counts built', '9312 counts');
+    expect(b.last().stage).toBe('play counts built');
+    expect(b.last().detail).toBe('9312 counts');
+    expect(typeof b.last().at).toBe('number');
+  });
+
+  it('is gone once a backup succeeds', () => {
+    const b = breadcrumbs();
+    b.set('writing', '80 pieces');
+    b.clear();
+    expect(b.last()).toBe(null);
+  });
+
+  it('reads as nothing when there is nothing, and survives rubbish', () => {
+    const b = breadcrumbs();
+    expect(b.last()).toBe(null);
+    b.store.k = 'not json';
+    expect(b.last()).toBe(null);
+  });
+
+  it('is shown at the next launch, then says what it got to', () => {
+    expect(SRC).toMatch(/Last backup did not finish \\u2014 it stopped at: ' \+ last\.stage/);
   });
 });

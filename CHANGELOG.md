@@ -7,6 +7,75 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.48
+
+- **The app can now survive the thing that actually broke it.** Android System
+  WebView is a part of Android that this app is built on. It updates itself
+  through the Play Store — you are not asked and you do not see it happen —
+  and when one of those updates is bad, every app built on it crashes.
+
+  That is what went wrong. Not the app, and not the size of anyone's library.
+  Android would then offer to undo the WebView update, which sounds like the
+  fix and carries its own danger: going backwards can leave information the
+  newer version had saved unreadable. That is how a library of tags can vanish
+  without anything being deleted.
+
+  The app no longer disappears when that happens. It catches it, closes the
+  broken part, and opens again by itself — a blink instead of a crash. No
+  recovery dialog, nothing to undo, and nothing put at risk.
+
+- **And it tells you.** Coming back quietly would hide the one thing worth
+  knowing. If it ever restarts itself, it says so, and says plainly that it
+  was Android's WebView rather than your music, and that nothing was lost.
+
+## v1.9.47
+
+- **Export Backup, actually fixed this time.** v1.9.46 changed how the file is
+  written, and that part was a real improvement, but it was not where the
+  problem was — so for anyone it was already failing for, nothing changed.
+
+  The export was freezing and closing the app *before* it wrote anything. It
+  began by reading every tag edit back out of storage, one record at a time,
+  to build a list — except the app already keeps that exact list in memory and
+  has done all along. On a large library that meant thousands of records read
+  back for no reason, on the thread that draws the screen, and a complete
+  second copy of them in memory. That is the freeze, and that is why Android
+  closed the app.
+
+  It now uses the list it already has. On a library of fifteen thousand songs
+  the whole export takes about a twentieth of a second, and never holds the
+  screen for longer than you could notice.
+
+- **If a backup ever does fail, the app will now say where.** When Android
+  closes an app there is no error and no message — it is simply gone, and
+  every cause looks the same. The export now leaves a note as it goes that
+  survives being closed, so the next time you open the app it tells you which
+  step it got to and how much it was carrying.
+
+## v1.9.46
+
+- **Export Backup works again on a big library.** It had started freezing the
+  app and closing it. Nothing was broken and nothing was lost — the backup had
+  simply grown past what the old way of saving could carry.
+
+  The whole backup was being handed over to Android in one piece, and that one
+  piece ended up existing four times over at the same moment. A few megabytes
+  of backup turned into tens of megabytes of memory all at once, and on a phone
+  already holding a large library there wasn't room. It didn't fail politely:
+  the app stopped responding and Android closed it.
+
+  It now writes the file in small pieces instead, so the size of your library
+  stops mattering. The backup file itself is exactly the same as before.
+
+  This was always going to happen eventually, and to whoever had the most in
+  their library — every song you tag and every song you play adds something to
+  the backup.
+
+  Backups you already have are untouched and still work. If a save does fail
+  now, the half-written file is thrown away rather than left behind, because a
+  backup that stops halfway would restore quietly and leave out everything
+  after the break.
+
 ## v1.9.45
 
 - **A backup now saves your sound settings too.** The equaliser, the crossfade
