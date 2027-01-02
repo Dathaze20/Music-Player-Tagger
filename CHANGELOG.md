@@ -7,6 +7,27 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.48
+
+- **The app can now survive the thing that actually broke it.** Android System
+  WebView is a part of Android that this app is built on. It updates itself
+  through the Play Store — you are not asked and you do not see it happen —
+  and when one of those updates is bad, every app built on it crashes.
+
+  That is what went wrong. Not the app, and not the size of anyone's library.
+  Android would then offer to undo the WebView update, which sounds like the
+  fix and carries its own danger: going backwards can leave information the
+  newer version had saved unreadable. That is how a library of tags can vanish
+  without anything being deleted.
+
+  The app no longer disappears when that happens. It catches it, closes the
+  broken part, and opens again by itself — a blink instead of a crash. No
+  recovery dialog, nothing to undo, and nothing put at risk.
+
+- **And it tells you.** Coming back quietly would hide the one thing worth
+  knowing. If it ever restarts itself, it says so, and says plainly that it
+  was Android's WebView rather than your music, and that nothing was lost.
+
 ## v1.9.47
 
 - **Export Backup, actually fixed this time.** v1.9.46 changed how the file is

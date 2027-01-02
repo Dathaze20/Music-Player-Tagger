@@ -12556,6 +12556,26 @@ restoreUIState();
 render();
 
 /**
+ * Say so if the app came back from a WebView crash rather than being opened.
+ *
+ * Recovering quietly would hide the thing worth knowing. Android System
+ * WebView updates itself through the Play Store, unasked and unseen, and a
+ * bad one crashes every app built on it. Before this the app simply vanished
+ * and Android offered to roll the update back -- which is its own hazard,
+ * since going backwards can leave storage written by the newer version
+ * unreadable. Now it comes back on its own, and says why.
+ */
+setTimeout(function() {
+  if (typeof NativeBridge === 'undefined' || !NativeBridge.getLastWebViewCrash) return;
+  NativeBridge.getLastWebViewCrash().then(function(r) {
+    if (!r || !r.at) return;
+    showToast('My Music restarted itself \u2014 the Android WebView it runs on '
+      + 'stopped. Nothing was lost. If this keeps happening, it is a Play Store '
+      + 'update to Android System WebView, not your music.', 10000);
+  });
+}, 2500);
+
+/**
  * Say so if the last backup never finished.
  *
  * A backup that ends with Android closing the app leaves no error behind and
