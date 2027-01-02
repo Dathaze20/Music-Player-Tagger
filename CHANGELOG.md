@@ -7,6 +7,23 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v2.1.1
+
+- **Fixed: a song every other app on the phone plays could fail here**, with
+  the app itself reporting "Android says it plays, the app could not".
+
+  Songs were being handed to Android's player as a web address pointing at
+  the file, rather than as the file. That address is served by the part of
+  the app a web page runs in, and it works out a file's type from the
+  address alone — which for a song has no file extension on the end, so the
+  type came back empty every time and the player was left to identify the
+  file from its bytes. It managed that for most of them and gave up on the
+  rest.
+
+  Android's player can read the file directly. Now it does. No web address,
+  nothing to guess, and nothing that depends on the page still being alive —
+  which also means a track can start while the app is closed or recovering.
+
 ## v2.1.0
 
 - **"Hey Google, play Stack Bundles on My Music" actually plays now.**

@@ -42,6 +42,7 @@ function makeAudio() {
     const crossfadeDur = 2;
     const eqGains = [0, 0, 0, 0, 0];
     const loudInfo = () => ({ db: 0 });
+    ${block('_rawNativeUri')}
     ${block('_nativeAudioPlugin')}
     ${block('_nativeSendEq')}
     ${block('_nativeSendBoost')}
@@ -328,6 +329,7 @@ describe('the equaliser and boost', () => {
   it('does nothing at all when the engine is off', () => {
     const plugin = new Function('window', `
       const NATIVE_ENGINE = false;
+      ${block('_rawNativeUri')}
       ${block('_nativeAudioPlugin')}
       return _nativeAudioPlugin();
     `)({ Capacitor: { Plugins: { NativeAudio: {} } } });
@@ -369,6 +371,7 @@ describe('choosing the engine', () => {
       const crossfadeDur = 2;
       const eqGains = [0, 0, 0, 0, 0];
       const loudInfo = () => ({ db: 0 });
+      ${block('_rawNativeUri')}
       ${block('_nativeAudioPlugin')}
       ${block('_nativeSendEq')}
       ${block('_nativeSendBoost')}

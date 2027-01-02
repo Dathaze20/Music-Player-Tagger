@@ -2528,6 +2528,40 @@ function _nativeSendBoost() {
   if (NA) NA.setBoost({ db: loudInfo().db }).catch(function() {});
 }
 
+/**
+ * The real file, instead of a web address pointing at it.
+ *
+ * Every song's url is a content:// URI that Capacitor has turned into
+ * https://localhost/_capacitor_content_/... so a page can fetch it. The web
+ * engine needs that. Android's player does not, and handing it that address
+ * inherits two faults that have nothing to do with it.
+ *
+ * The first is already written down in altPlaybackUrl: that local server
+ * works out a file's type from the path alone, and a content URI turns into
+ * a path with no extension on the end, so the type comes back empty for
+ * every song and the decoder is left to identify the file from its bytes. It
+ * manages that for most of them and gives up on the rest — which is why a
+ * song every other app on the phone plays can fail here, and why the app
+ * then says, correctly, that this is a bug.
+ *
+ * The second is that the address is served by the WebView. The whole promise
+ * of the Android player is that it outlives the page; a track it can only
+ * reach THROUGH the page does not, and opening one while the WebView is
+ * being reclaimed or has crashed fails for a reason nothing can report.
+ *
+ * ExoPlayer reads content:// and file:// itself, through Android's own
+ * resolver. No HTTP, no type to guess, no page in the way. So the address is
+ * turned back into the thing it was made from.
+ */
+function _rawNativeUri(u) {
+  var s = String(u || '');
+  var i = s.indexOf('/_capacitor_content_/');
+  if (i !== -1) return 'content:/' + s.slice(i + '/_capacitor_content_'.length);
+  i = s.indexOf('/_capacitor_file_/');
+  if (i !== -1) return 'file://' + s.slice(i + '/_capacitor_file_'.length);
+  return s;   // already raw, or something else entirely — pass it through
+}
+
 function createNativeAudio() {
   var NA = (window.Capacitor && window.Capacitor.Plugins
              && window.Capacitor.Plugins.NativeAudio) || null;
@@ -2609,7 +2643,8 @@ function createNativeAudio() {
       // The crossfade setting has only ever faded the incoming track in — the
       // outgoing one was replaced, not faded out. Sending the length here
       // reproduces exactly that, through the one place a track is opened.
-      if (_src) NA.open({ uri: _src, fadeIn: crossfadeDur || 0 }).catch(function() {});
+      if (_src) NA.open({ uri: _rawNativeUri(_src), fadeIn: crossfadeDur || 0 })
+                  .catch(function() {});
     },
     get currentSrc() { return _src; },
 
@@ -2665,7 +2700,8 @@ function createNativeAudio() {
     },
 
     load: function() {
-      if (_src) NA.open({ uri: _src, fadeIn: crossfadeDur || 0 }).catch(function() {});
+      if (_src) NA.open({ uri: _rawNativeUri(_src), fadeIn: crossfadeDur || 0 })
+                  .catch(function() {});
     },
 
     addEventListener: function(type, fn) {
