@@ -374,6 +374,14 @@ var NativeBridge = (function() {
     return plugin.fileAbort({ token: token }).catch(function() {});
   }
 
+  // Whether the app came back from a WebView crash. Reported once, then
+  // forgotten on the Android side.
+  function getLastWebViewCrash() {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.getLastWebViewCrash) return Promise.resolve(null);
+    return plugin.getLastWebViewCrash().catch(function() { return null; });
+  }
+
   // Installed version, used to tell whether a published release is newer.
   function getAppVersion() {
     var plugin = getPlugin('MediaStore');
@@ -555,6 +563,7 @@ var NativeBridge = (function() {
            fileBegin: fileBegin, fileChunk: fileChunk,
            fileEnd: fileEnd, fileAbort: fileAbort,
            getAppVersion: getAppVersion, openExternal: openExternal,
+           getLastWebViewCrash: getLastWebViewCrash,
            // The package name Android knows Chrome by, so callers naming it do
            // not each spell it out and drift apart.
            CHROME: 'com.android.chrome',

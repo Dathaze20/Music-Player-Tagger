@@ -472,6 +472,33 @@ public class MediaStorePlugin extends Plugin {
         java.util.Collections.synchronizedMap(new java.util.HashMap<String, String>());
     private static int fileTokenSeq = 0;
 
+    /**
+     * Whether the app came back from a WebView crash, then forget it.
+     *
+     * Recovering silently would hide the thing worth knowing: that the
+     * component underneath the app is failing, and that a Play Store update
+     * is the likely reason. Read once and cleared, so it reports a return
+     * rather than nagging forever.
+     */
+    @PluginMethod
+    public void getLastWebViewCrash(PluginCall call) {
+        JSObject r = new JSObject();
+        try {
+            SharedPreferences prefs = getContext()
+                .getSharedPreferences(MainActivity.CRASH_PREFS, Context.MODE_PRIVATE);
+            long at = prefs.getLong("webview_crash_at", 0);
+            r.put("at", at);
+            r.put("didCrash", prefs.getBoolean("webview_crash_did_crash", true));
+            if (at > 0) {
+                prefs.edit().remove("webview_crash_at")
+                     .remove("webview_crash_did_crash").apply();
+            }
+        } catch (Exception e) {
+            r.put("at", 0);
+        }
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void fileBegin(PluginCall call) {
         String fileName = call.getString("fileName", "");
