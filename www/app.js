@@ -11639,6 +11639,25 @@ function _doImportBackup(file) {
 var GITHUB_REPO = 'Dathaze20/Music-Player-Tagger';
 var _appVersion = null; // { versionName, versionCode } once known
 
+/**
+ * Whether this is the side-by-side test build, which must never offer updates.
+ *
+ * The test build carries a low version number of its own, so the real app's
+ * latest release always looks newer and the updater would offer it. Taking
+ * that offer would download the real app's APK -- a different application id,
+ * so it would land on the real app rather than this one, or refuse outright.
+ * Either way it is the opposite of what the person pressing it wanted, and on
+ * a phone holding both apps it is the one thing most likely to confuse which
+ * is which.
+ *
+ * Read from the version name rather than a build flag because the suffix is
+ * already there and already crosses the bridge, so nothing new has to be
+ * plumbed to know it.
+ */
+function _isTestBuild() {
+  return !!(_appVersion && /-native$/.test(String(_appVersion.versionName || '')));
+}
+
 // Turn "1.4.2" into the same ascending integer the release workflow builds, so a
 // tag can be compared against the installed versionCode without parsing rules
 // living in two places.
@@ -11824,7 +11843,7 @@ function _showAppVersion() {
   var el = document.getElementById('drawerFooter');
   if (!el) return;
   el.textContent = _appVersion && _appVersion.versionName
-    ? 'My Music v' + _appVersion.versionName
+    ? 'My Music v' + _appVersion.versionName + (_isTestBuild() ? ' — test build' : '')
     : 'My Music';
 }
 
@@ -11884,6 +11903,10 @@ function checkForUpdates() {
   var btn   = document.getElementById('checkUpdateBtn');
   var label = document.getElementById('checkUpdateLabel');
   if (!label) return;
+  if (_isTestBuild()) {
+    showToast('This is the test build \u2014 it does not update. Your other app still does.', 4000);
+    return;
+  }
   var reset = function(text) {
     label.textContent = text || 'Check for Updates';
     if (btn) btn.disabled = false;
@@ -12140,6 +12163,7 @@ function _updApply(info) {
 function autoCheckForUpdates() {
   if (typeof NativeBridge === 'undefined' || !NativeBridge.isNative()) return;  // only where it can install
   if (_updRan) return;
+  if (_isTestBuild()) { _updRan = true; return; }   // see _isTestBuild
   // The installed version is read over the bridge and may not have arrived yet;
   // without it there is nothing to compare against, so come back once.
   if (!_appVersion) { setTimeout(autoCheckForUpdates, 3000); return; }

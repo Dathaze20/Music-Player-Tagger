@@ -722,3 +722,38 @@ describe('the volume boost, carried across as it sounds', () => {
     expect(l).toMatch(/throw new UnhandledAudioFormatException/);
   });
 });
+
+describe('the test build must not offer updates', () => {
+  const web = readFileSync(new URL('../www/app.js', import.meta.url), 'utf8');
+
+  function scope(versionName) {
+    const src = web.slice(web.indexOf('function _isTestBuild()'));
+    const body = src.slice(0, src.indexOf('\n}') + 2);
+    const fn = new Function('_appVersion', body + '\nreturn _isTestBuild();');
+    return fn(versionName === null ? null : { versionName });
+  }
+
+  it('knows the test build from its version name', () => {
+    expect(scope('0.2.0-native')).toBe(true);
+    expect(scope('1.9.45')).toBe(false);
+    expect(scope('')).toBe(false);
+    expect(scope(null)).toBe(false);
+  });
+
+  it('does not treat a name merely containing native as the test build', () => {
+    expect(scope('1.9.45-native-ish')).toBe(false);
+  });
+
+  it('stops both the automatic and the manual check', () => {
+    // The test build carries a low version of its own, so the real app's
+    // latest always looks newer. Taking that offer would download the real
+    // app's APK, which has a different application id -- so it would land on
+    // the real app rather than this one, or refuse outright.
+    expect(web).toMatch(/if \(_isTestBuild\(\)\) \{ _updRan = true; return; \}/);
+    expect(web).toMatch(/This is the test build \\u2014 it does not update/);
+  });
+
+  it('says so on the version line, so the two are never confused', () => {
+    expect(web).toMatch(/\(_isTestBuild\(\) \? ' — test build' : ''\)/);
+  });
+});
