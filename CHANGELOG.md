@@ -7,6 +7,17 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.45
+
+- **A backup now saves your sound settings too.** The equaliser, the crossfade
+  length and the volume boost were the one thing a restored backup couldn't
+  bring back — which mattered most in exactly the case a backup is for: the app
+  set up again from scratch, everything else returned, and the sound not the way
+  you had it.
+
+  Backups you already have still work. They just don't carry the sound
+  settings, because they were made before this.
+
 ## v1.9.44
 
 - **Shuffle really shuffles now.** Two faults, and together they are why it

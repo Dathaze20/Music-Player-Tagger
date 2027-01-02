@@ -11181,9 +11181,9 @@ document.getElementById('exportBackupBtn').onclick = function() {
       stats[key] = { playCount: s.playCount || 0, lastPlayed: s.lastPlayed || 0 };
     });
     var data = {
-      // 2 adds `stats`. Version 1 files still import — everything in them is
-      // read the same way, and the play history is simply absent.
-      version: 2,
+      // 2 adds `stats`, 3 adds `eq`. Older files still import — everything in
+      // them is read the same way, and what they predate is simply absent.
+      version: 3,
       exported: new Date().toISOString(),
       profileName: _profileName,
       profilePhoto: _profilePhoto || '',
@@ -11191,6 +11191,11 @@ document.getElementById('exportBackupBtn').onclick = function() {
       favorites: favList,
       edits: editsMap,
       stats: stats,
+      // The equaliser, the crossfade length and the volume boost. These were
+      // the one thing a restored backup could not bring back, which mattered
+      // most in the case a backup is for: the app set up again from scratch,
+      // everything else returned, and the sound not as it was.
+      eq: { gains: eqGains.slice(), xfade: crossfadeDur, loud: loudLevel },
     };
     var fileName = 'my-music-backup-' + new Date().toISOString().slice(0, 10) + '.json';
     saveTextFile(fileName, JSON.stringify(data), 'application/json', function(ok, where) {
@@ -11227,8 +11232,29 @@ function _doImportBackup(file) {
   reader.onload = function(ev) {
     try {
       var data = JSON.parse(ev.target.result);
-      if (!data || typeof data !== 'object' || (data.version !== 1 && data.version !== 2)) {
+      if (!data || typeof data !== 'object' || [1, 2, 3].indexOf(data.version) < 0) {
         showToast('Invalid backup file', 2500); return;
+      }
+      // Checked exactly as the settings are when they are read at startup, so
+      // a hand-edited or truncated backup cannot leave the graph in a state
+      // the sliders can't show.
+      if (data.eq && typeof data.eq === 'object') {
+        if (Array.isArray(data.eq.gains) && data.eq.gains.length === 5) {
+          eqGains = data.eq.gains.map(eqSnap);
+          applyEqGains();
+        }
+        if (typeof data.eq.xfade === 'number' && data.eq.xfade >= 0 && data.eq.xfade <= 8) {
+          crossfadeDur = data.eq.xfade;
+        }
+        if (data.eq.loud && loudInfo(data.eq.loud).key === data.eq.loud) {
+          loudLevel = data.eq.loud;
+          applyLoudness();
+        }
+        try {
+          localStorage.setItem('eqSettings', JSON.stringify({
+            gains: eqGains, xfade: crossfadeDur, loud: loudLevel
+          }));
+        } catch (er) {}
       }
       if (data.profileName) {
         _profileName = data.profileName;
