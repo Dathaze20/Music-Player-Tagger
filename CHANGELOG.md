@@ -7,6 +7,24 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v1.9.49
+
+- **The menu now says when you last backed up.** A line under Export Backup:
+  "Last backup: 5 days ago", or "about 2 months ago" once it has been a while.
+  It turns a colour you will notice once it is over a month old.
+
+- **And a nudge if it has been a month.** One quiet message, no more than once
+  a week, and it stops the moment you take a backup.
+
+  This is here because of what the WebView crash actually cost. The crash was
+  survivable; the two-month-old backup was not. A backup nobody is reminded of
+  goes stale quietly, and the bill only ever arrives on the worst possible day.
+
+  It stays out of your way: a line of text where you are already looking, and
+  a message you can ignore. Nothing to dismiss, and nothing on startup. If you
+  have just installed the app, or just updated after backing up faithfully for
+  months, the clock starts now rather than accusing you on day one.
+
 ## v1.9.48
 
 - **The app can now survive the thing that actually broke it.** Android System

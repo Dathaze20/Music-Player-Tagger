@@ -10155,7 +10155,92 @@ function closeEditModal() {
 function toggleDrawer(show) {
   document.getElementById('drawer').classList.toggle('hidden', !show);
   document.getElementById('drawerOverlay').classList.toggle('hidden', !show);
+  if (show) _backupNoteRefresh();
 }
+
+/**
+ * Say how long it has been since the last backup, and nudge after a month.
+ *
+ * What did the damage here was not the crash. It was that the last backup was
+ * two months old when the crash came, so two months of tagging went with it.
+ * A backup nobody is reminded of is a backup that quietly goes stale, and the
+ * cost of that only ever shows up on the worst day.
+ *
+ * Deliberately quiet: a line of text in the menu, where someone is already
+ * looking at the backup buttons, and one toast after a month. No dialog, and
+ * nothing on startup that has to be dismissed.
+ */
+var _BACKUP_AT_KEY    = 'mymusic_last_backup_at';
+var _BACKUP_SINCE_KEY = 'mymusic_backup_clock_from';
+var _BACKUP_NAG_KEY   = 'mymusic_backup_nagged_at';
+var _BACKUP_STALE_MS  = 30 * 24 * 60 * 60 * 1000;   // a month
+var _BACKUP_NAG_GAP   = 7 * 24 * 60 * 60 * 1000;    // and at most weekly
+
+function _backupRecord() {
+  try { localStorage.setItem(_BACKUP_AT_KEY, String(Date.now())); } catch (e) {}
+}
+
+function _backupLastAt() {
+  try {
+    var v = parseInt(localStorage.getItem(_BACKUP_AT_KEY) || '0', 10);
+    return isFinite(v) && v > 0 ? v : 0;
+  } catch (e) { return 0; }
+}
+
+/**
+ * When the clock started for someone who has never backed up here.
+ *
+ * Without this a fresh install is nagged on day one, and so is anyone who
+ * updates into this version having backed up faithfully for months -- neither
+ * has a recorded backup, and both would be told their backup is stale. The
+ * first launch sets the mark instead, so the month is counted from then.
+ */
+function _backupClockFrom() {
+  try {
+    var v = parseInt(localStorage.getItem(_BACKUP_SINCE_KEY) || '0', 10);
+    if (isFinite(v) && v > 0) return v;
+    var now = Date.now();
+    localStorage.setItem(_BACKUP_SINCE_KEY, String(now));
+    return now;
+  } catch (e) { return Date.now(); }
+}
+
+function _backupAgeText() {
+  var at = _backupLastAt();
+  if (!at) return 'No backup saved yet';
+  var days = Math.floor((Date.now() - at) / 86400000);
+  if (days <= 0)  return 'Last backup: today';
+  if (days === 1) return 'Last backup: yesterday';
+  if (days < 31)  return 'Last backup: ' + days + ' days ago';
+  var months = Math.round(days / 30);
+  return 'Last backup: about ' + months + ' month' + (months !== 1 ? 's' : '') + ' ago';
+}
+
+function _backupNoteRefresh() {
+  var el = document.getElementById('backupAgeNote');
+  if (!el) return;
+  el.textContent = _backupAgeText();
+  // Only colour it once it is actually old, so the line is ordinary until it
+  // is worth looking at.
+  var at = _backupLastAt();
+  el.style.color = (at && (Date.now() - at) > _BACKUP_STALE_MS) ? 'var(--accent)' : '';
+}
+
+/** One toast, once it has been a month, and at most once a week after that. */
+function _backupNudge() {
+  var since = _backupLastAt() || _backupClockFrom();
+  if ((Date.now() - since) < _BACKUP_STALE_MS) return;
+  try {
+    var last = parseInt(localStorage.getItem(_BACKUP_NAG_KEY) || '0', 10);
+    if (isFinite(last) && (Date.now() - last) < _BACKUP_NAG_GAP) return;
+    localStorage.setItem(_BACKUP_NAG_KEY, String(Date.now()));
+  } catch (e) {}
+  showToast(_backupLastAt()
+    ? 'It has been over a month since your last backup. Menu → Export Backup.'
+    : 'Worth saving a backup of your tags and playlists — Menu → Export Backup.', 7000);
+}
+
+setTimeout(_backupNudge, 9000);
 
 // ─── Queue Panel ───
 
@@ -11366,6 +11451,8 @@ function _doWriteBackup(editsMap, editKeys, stats, statKeys, favList) {
   saveTextFileStreamed(fileName, 'application/json', parts, function(ok, where) {
     if (ok) {
       _exportStageClear();
+      _backupRecord();
+      _backupNoteRefresh();
       showToast('Backup saved to ' + where + ' \u2014 '
         + editKeys.length + ' edits, ' + favList.length + ' favorites, '
         + statKeys.length + ' play counts', 4000);
