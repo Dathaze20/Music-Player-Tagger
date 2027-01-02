@@ -7,6 +7,18 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v2.2.1
+
+- **The restart message now tells you which of two different things
+  happened.** Android says whether the page actually crashed or whether it
+  simply took the memory back for something else — the app has recorded that
+  since the protection shipped, and then ignored it, calling both a bad Play
+  Store update to Android System WebView.
+
+  A crash still says that, because that is usually the cause. A memory
+  reclaim now says so instead: it is normal, it is not a fault, and it is
+  more likely with a big library, a low battery, or another app playing.
+
 ## v2.2.0
 
 - **"Hey Google, play music on My Music" now shuffles**, as it does in the

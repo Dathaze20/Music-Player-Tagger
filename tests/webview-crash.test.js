@@ -97,3 +97,36 @@ describe('telling the user it happened', () => {
     expect(web('native-bridge.js')).toMatch(/if \(!plugin \|\| !plugin\.getLastWebViewCrash\) return Promise\.resolve\(null\)/);
   });
 });
+
+describe('saying which of the two things happened', () => {
+  const SRC = readFileSync(new URL('../www/app.js', import.meta.url), 'utf8');
+
+  it('reads didCrash instead of throwing it away', () => {
+    // Android records whether the renderer fell over or was simply taken
+    // for its memory. The app stored that from the first version and then
+    // ignored it, reporting both as a bad WebView update -- which sends
+    // someone to check a thing that was not the cause.
+    expect(SRC).toMatch(/if \(r\.didCrash\) \{/);
+  });
+
+  it('blames a WebView update only when it actually crashed', () => {
+    const i = SRC.indexOf('if (r.didCrash) {');
+    const j = SRC.indexOf('} else {', i);
+    expect(SRC.slice(i, j)).toMatch(/Play Store/);
+    expect(SRC.slice(i, j)).toMatch(/crashed/);
+  });
+
+  it('calls a memory reclaim what it is, and normal', () => {
+    const i = SRC.indexOf('if (r.didCrash) {');
+    const other = SRC.slice(SRC.indexOf('} else {', i), SRC.indexOf('} else {', i) + 500);
+    expect(other).toMatch(/took its memory back/);
+    expect(other).not.toMatch(/Play Store/);
+    expect(other).toMatch(/normal/);
+  });
+
+  it('still says nothing was lost either way', () => {
+    const i = SRC.indexOf('if (r.didCrash) {');
+    const both = SRC.slice(i, i + 1200);
+    expect(both.match(/Nothing was lost/g) || []).toHaveLength(2);
+  });
+});
