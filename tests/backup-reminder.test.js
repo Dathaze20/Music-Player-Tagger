@@ -150,7 +150,12 @@ describe('the nudge', () => {
 describe('where it appears', () => {
   it('sits under Export Backup, where the buttons already are', () => {
     const html = readFileSync(new URL('../www/index.html', import.meta.url), 'utf8');
-    expect(html).toMatch(/id="exportBackupBtn"[\s\S]{0,120}id="backupAgeNote"/);
+    // The icons are inline SVG now, so the markup between them is longer.
+    // What matters is that nothing else comes between the two.
+    const seg = html.slice(html.indexOf('id="exportBackupBtn"'),
+                           html.indexOf('id="backupAgeNote"'));
+    expect(seg).toBeTruthy();
+    expect(seg).not.toContain('drawer-item');
   });
 
   it('refreshes when the menu opens, not on a timer', () => {

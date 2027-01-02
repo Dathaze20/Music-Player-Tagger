@@ -374,6 +374,17 @@ var NativeBridge = (function() {
     return plugin.fileAbort({ token: token }).catch(function() {});
   }
 
+  // Ask Android to listen and hand back what it heard. Resolves with
+  // heard:false where there is no recogniser, rather than throwing.
+  function listen(prompt) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.listen) {
+      return Promise.resolve({ heard: false, unavailable: true, text: '' });
+    }
+    return plugin.listen({ prompt: prompt || '' })
+      .catch(function() { return { heard: false, unavailable: true, text: '' }; });
+  }
+
   // Whether the app came back from a WebView crash. Reported once, then
   // forgotten on the Android side.
   function getLastWebViewCrash() {
@@ -563,7 +574,7 @@ var NativeBridge = (function() {
            fileBegin: fileBegin, fileChunk: fileChunk,
            fileEnd: fileEnd, fileAbort: fileAbort,
            getAppVersion: getAppVersion, openExternal: openExternal,
-           getLastWebViewCrash: getLastWebViewCrash,
+           getLastWebViewCrash: getLastWebViewCrash, listen: listen,
            // The package name Android knows Chrome by, so callers naming it do
            // not each spell it out and drift apart.
            CHROME: 'com.android.chrome',

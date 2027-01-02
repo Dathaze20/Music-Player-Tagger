@@ -67,6 +67,7 @@ import java.net.URL;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import android.speech.RecognizerIntent;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -84,7 +85,10 @@ import java.util.zip.ZipOutputStream;
     // system dialog — deleting a file, granting tag-write access, picking the SD card —
     // left its PluginCall alive and unanswered, and the JS promise waited for ever.
     // Must stay in sync with the request code constants declared below.
-    requestCodes = { 9001, 9002, 9003, 9005 },
+    // 9006 was missing: the ringtone picker sets keepAlive and waits for a
+    // result that Capacitor had nowhere to route, so choosing a ringtone from
+    // the system picker left the promise unanswered for ever. 9007 is speech.
+    requestCodes = { 9001, 9002, 9003, 9005, 9006, 9007 },
     permissions = {
         @Permission(alias = "audioApi33",       strings = { "android.permission.READ_MEDIA_AUDIO" }),
         @Permission(alias = "audioLegacy",      strings = { "android.permission.READ_EXTERNAL_STORAGE" }),
@@ -100,6 +104,7 @@ public class MediaStorePlugin extends Plugin {
     private static final int    WRITE_ACCESS_REQUEST_CODE = 9003;
     private static final int    DELETE_REQUEST_CODE       = 9005;
     private static final int    RINGTONE_PICK_REQUEST_CODE = 9006;
+    private static final int    SPEECH_REQUEST_CODE        = 9007;
     private static final String PREFS_NAME             = "muzio_prefs";
     private static final String PREF_SAF_URI           = "saf_tree_uri";
 
@@ -1522,6 +1527,26 @@ public class MediaStorePlugin extends Plugin {
     protected void handleOnActivityResult(int requestCode, int resultCode, Intent data) {
         super.handleOnActivityResult(requestCode, resultCode, data);
 
+        if (requestCode == SPEECH_REQUEST_CODE) {
+            PluginCall call = savedSpeechCall;
+            savedSpeechCall = null;
+            if (call == null) return;
+            call.setKeepAlive(false);
+            JSObject r = new JSObject();
+            String heard = null;
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                ArrayList<String> said =
+                    data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (said != null && !said.isEmpty()) heard = said.get(0);
+            }
+            // Cancelling, or saying nothing it could make out, is not an
+            // error: the page just carries on with the box the way it was.
+            r.put("heard", heard != null && !heard.trim().isEmpty());
+            r.put("text", heard == null ? "" : heard.trim());
+            call.resolve(r);
+            return;
+        }
+
         if (requestCode == RINGTONE_PICK_REQUEST_CODE) {
             PluginCall call = savedRingtonePickCall;
             int        type = pendingRingtoneType;
@@ -2654,6 +2679,50 @@ public class MediaStorePlugin extends Plugin {
         } catch (Exception e) {
             savedRingtonePickCall = null;
             call.reject("pickRingtone: " + e.getMessage());
+        }
+    }
+
+    private PluginCall savedSpeechCall;
+
+    /**
+     * Ask Android to listen, and hand back what it heard.
+     *
+     * Android's own recogniser rather than the browser's: the Web Speech API
+     * in a WebView depends on which Chrome is installed and silently does
+     * nothing where it is not, which is the worst way for a microphone button
+     * to fail. This shows the system's listening dialog, the one people
+     * already know, and needs no microphone permission of its own because the
+     * recogniser app holds it.
+     *
+     * Resolves with heard:false rather than rejecting when there is no
+     * recogniser on the phone, so the page can hide the button instead of
+     * showing one that cannot work.
+     */
+    @PluginMethod
+    public void listen(PluginCall call) {
+        try {
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT,
+                            call.getString("prompt", "Say a song, artist or album"));
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            if (intent.resolveActivity(getContext().getPackageManager()) == null) {
+                JSObject r = new JSObject();
+                r.put("heard", false);
+                r.put("unavailable", true);
+                call.resolve(r);
+                return;
+            }
+            savedSpeechCall = call;
+            call.setKeepAlive(true);
+            getActivity().startActivityForResult(intent, SPEECH_REQUEST_CODE);
+        } catch (Exception e) {
+            savedSpeechCall = null;
+            JSObject r = new JSObject();
+            r.put("heard", false);
+            r.put("unavailable", true);
+            call.resolve(r);
         }
     }
 
