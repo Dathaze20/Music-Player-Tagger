@@ -918,6 +918,16 @@ function maybePreloadNext() {
   // this would pull an entire file through the very internal HTTP server the
   // native engine exists to stop using, competing with the song actually
   // playing. ExoPlayer does its own buffering.
+  //
+  // Worth being precise about what is given up, because it is less than it
+  // looks. The handoff below does not hand the preloaded audio over either:
+  // as the note there records, `audio.src = savedUrl` assigns to the MAIN
+  // element and assigning src always starts a fresh load, so the preloaded
+  // copy in the other element is never used. All the preload ever bought was a
+  // warm file cache, measured there at 286ms against 263ms — around twenty
+  // milliseconds. Track changes on this engine take the playSong path instead,
+  // which is the one that keeps the history for Previous, the play count and
+  // the last-played stamp, so nothing is lost but those twenty milliseconds.
   if (audio && audio.nativeEngine) return;
   var next = peekNextSong();
   if (!next || !next.url) return;
