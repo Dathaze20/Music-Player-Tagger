@@ -342,6 +342,38 @@ var NativeBridge = (function() {
     return plugin.saveToDownloads({ fileName: fileName, text: text, mimeType: mimeType || 'text/plain' });
   }
 
+  /**
+   * The same file, written in pieces rather than handed over whole.
+   *
+   * saveToDownloads takes the finished text in one call, and a backup of a
+   * large library exists four times over at the peak: the string here, the
+   * escaped copy made to carry it across, the Java String that arrives at two
+   * bytes a character, and the byte array written out. A few megabytes becomes
+   * tens of megabytes of live allocation, and on a phone already holding the
+   * library it does not fail cleanly -- the app stops responding and Android
+   * takes it away. Opened once, written in pieces, closed.
+   */
+  function fileBegin(fileName, mimeType) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.fileBegin) return Promise.reject(new Error('fileBegin not available'));
+    return plugin.fileBegin({ fileName: fileName, mimeType: mimeType || 'text/plain' });
+  }
+  function fileChunk(token, text) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.fileChunk) return Promise.reject(new Error('fileChunk not available'));
+    return plugin.fileChunk({ token: token, text: text });
+  }
+  function fileEnd(token) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.fileEnd) return Promise.reject(new Error('fileEnd not available'));
+    return plugin.fileEnd({ token: token });
+  }
+  function fileAbort(token) {
+    var plugin = getPlugin('MediaStore');
+    if (!plugin || !plugin.fileAbort) return Promise.resolve();
+    return plugin.fileAbort({ token: token }).catch(function() {});
+  }
+
   // Installed version, used to tell whether a published release is newer.
   function getAppVersion() {
     var plugin = getPlugin('MediaStore');
@@ -520,6 +552,8 @@ var NativeBridge = (function() {
            setRingtoneSilent: setRingtoneSilent,
            openWriteSettingsScreen: openWriteSettingsScreen,
            saveToDownloads: saveToDownloads, readClipboard: readClipboard,
+           fileBegin: fileBegin, fileChunk: fileChunk,
+           fileEnd: fileEnd, fileAbort: fileAbort,
            getAppVersion: getAppVersion, openExternal: openExternal,
            // The package name Android knows Chrome by, so callers naming it do
            // not each spell it out and drift apart.
