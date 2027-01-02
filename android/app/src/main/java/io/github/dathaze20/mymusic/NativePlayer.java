@@ -12,7 +12,10 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 
 /**
  * Playing audio with Android's own player instead of an &lt;audio&gt; element
@@ -84,6 +87,14 @@ public class NativePlayer {
      * than to a player, so they are kept here alongside the one that owns it.
      */
     private final NativeEq eq = new NativeEq();
+
+    /**
+     * The volume boost, done on the samples rather than with Android's
+     * LoudnessEnhancer. See NativeLoudness: the boost has always been a lift,
+     * a limiter and a ceiling together, and the lift on its own would clip the
+     * loud music the feature exists for.
+     */
+    private final NativeLoudness loudness = new NativeLoudness();
 
     /**
      * Whether the length of the current file has been reported. ExoPlayer
@@ -190,7 +201,19 @@ public class NativePlayer {
     private ExoPlayer ensurePlayer() {
         if (player != null) return player;
 
-        player = new ExoPlayer.Builder(context).build();
+        // The boost sits inside the player's own audio path. Built here rather
+        // than attached afterwards because the sink's processors are fixed when
+        // it is created.
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(context) {
+            @Override
+            protected AudioSink buildAudioSink(Context ctx, boolean enableFloatOutput,
+                                               boolean enableAudioTrackPlaybackParams) {
+                return new DefaultAudioSink.Builder(ctx)
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { loudness })
+                    .build();
+            }
+        };
+        player = new ExoPlayer.Builder(context, renderers).build();
 
         // Make the audio session ourselves instead of waiting to be told what
         // it is. ExoPlayer settles on one partway through preparing, and
@@ -425,13 +448,15 @@ public class NativePlayer {
     public void setEqGains(double[] gains) { eq.setGains(gains); }
 
     /** The volume lift in decibels. */
-    public void setBoost(double db) { eq.setBoost(db); }
+    public void setBoost(double db) { loudness.setBoostDb(db); }
 
     /** Whether the device actually gave us an equaliser. */
     public boolean hasEqualizer() { return eq.hasEqualizer(); }
 
     /** Whether the device actually gave us a volume boost. */
-    public boolean hasBooster() { return eq.hasBooster(); }
+    // Always true: the boost is ours and does not depend on the device
+    // offering an effect, which is the whole reason it is done on the samples.
+    public boolean hasBooster() { return true; }
 
     // These are asked for from Capacitor's background thread, so they read the
     // cache rather than the player. See the note on the cached fields.

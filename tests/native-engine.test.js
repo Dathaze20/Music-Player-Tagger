@@ -667,3 +667,58 @@ describe('bugs hunted in the activity, the service and the widget', () => {
     expect(gradle).toMatch(/applicationIdSuffix ['"]\.nativeaudio['"]/);
   });
 });
+
+describe('the volume boost, carried across as it sounds', () => {
+  const java = (f) => readFileSync(new URL(
+    '../android/app/src/main/java/io/github/dathaze20/mymusic/' + f, import.meta.url), 'utf8');
+
+  it('is a lift, a limiter and a ceiling, not just a lift', () => {
+    // LoudnessEnhancer is the lift alone. On its own it would raise a loud
+    // track into the top of the scale with nothing holding it back and clip,
+    // on exactly the music the boost is for.
+    const l = java('NativeLoudness.java');
+    expect(l).toMatch(/KNEE = 0\.75f/);
+    expect(l).toMatch(/CEIL = 0\.96f/);
+    expect(l).toMatch(/THRESHOLD_DB = -4\.0f/);
+    expect(l).toMatch(/RATIO\s+= 20\.0f/);
+    expect(l).toMatch(/ATTACK_S\s+= 0\.002f/);
+    expect(l).toMatch(/RELEASE_S\s+= 0\.12f/);
+  });
+
+  it('uses the same numbers the web chain uses', () => {
+    // Read them out of app.js rather than trusting the copy.
+    const web = readFileSync(new URL('../www/app.js', import.meta.url), 'utf8');
+    const m = web.match(/var LOUD_KNEE = ([\d.]+), LOUD_CEIL = ([\d.]+);/);
+    expect(m).toBeTruthy();
+    const l = java('NativeLoudness.java');
+    expect(l).toContain('KNEE = ' + m[1] + 'f');
+    expect(l).toContain('CEIL = ' + m[2] + 'f');
+    expect(web).toMatch(/_loudCap\.threshold\.value = on \? -4 : 0/);
+    expect(web).toMatch(/_loudCap\.ratio\.value\s+= on \? 20 : 1/);
+  });
+
+  it('shapes with tanh above the knee, as the web curve does', () => {
+    const l = java('NativeLoudness.java');
+    expect(l).toMatch(/KNEE \+ SPAN \* \(float\) Math\.tanh\(\(a - KNEE\) \/ SPAN\)/);
+    const web = readFileSync(new URL('../www/app.js', import.meta.url), 'utf8');
+    expect(web).toMatch(/LOUD_KNEE \+ span \* Math\.tanh\(\(a - LOUD_KNEE\) \/ span\)/);
+  });
+
+  it('drops out of the chain when the boost is off', () => {
+    // The web version was careful about this: a limiter left in circuit would
+    // go on squashing peaks with the feature apparently switched off.
+    expect(java('NativeLoudness.java'))
+      .toMatch(/public boolean isActive\(\) \{\s*\n\s*return boostDb > 0/);
+  });
+
+  it('no longer leans on the device offering a booster', () => {
+    expect(java('NativePlayer.java')).toMatch(/setBoost\(double db\) \{ loudness\.setBoostDb\(db\); \}/);
+    expect(java('NativePlayer.java')).toMatch(/hasBooster\(\) \{ return true; \}/);
+  });
+
+  it('refuses a format it cannot work on instead of mangling it', () => {
+    const l = java('NativeLoudness.java');
+    expect(l).toMatch(/encoding != C\.ENCODING_PCM_16BIT/);
+    expect(l).toMatch(/throw new UnhandledAudioFormatException/);
+  });
+});
