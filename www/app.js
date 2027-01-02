@@ -13174,9 +13174,23 @@ setTimeout(function() {
   if (typeof NativeBridge === 'undefined' || !NativeBridge.getLastWebViewCrash) return;
   NativeBridge.getLastWebViewCrash().then(function(r) {
     if (!r || !r.at) return;
-    showToast('My Music restarted itself \u2014 the Android WebView it runs on '
-      + 'stopped. Nothing was lost. If this keeps happening, it is a Play Store '
-      + 'update to Android System WebView, not your music.', 10000);
+    // Android distinguishes these and so should this. didCrash true is the
+    // renderer falling over, which is a fault and usually a bad WebView
+    // update. False is the system taking its memory back for something else,
+    // which is not a fault at all and is ordinary on a phone holding a large
+    // library with other apps running.
+    //
+    // Saying "a Play Store update" for both sent someone to check a thing
+    // that was not the cause, and made a normal reclaim look like a bug.
+    if (r.didCrash) {
+      showToast('My Music restarted itself \u2014 the Android WebView it runs on '
+        + 'crashed. Nothing was lost. If this keeps happening, it is a Play Store '
+        + 'update to Android System WebView, not your music.', 10000);
+    } else {
+      showToast('My Music restarted itself \u2014 Android took its memory back for '
+        + 'something else. Nothing was lost. This is normal, and more likely with '
+        + 'a big library, a low battery, or another app playing.', 10000);
+    }
   });
 }, 2500);
 
