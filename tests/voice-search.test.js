@@ -491,20 +491,21 @@ describe('who drives the queue', () => {
 
   it('advances only through a listener a page switches off', () => {
     // Both advancing would skip every other track.
-    expect(svc()).toMatch(/setFallbackEvents/);
+    expect(JAVA('VoiceQueue.java')).toMatch(/setFallbackEvents/);
     const np = JAVA('NativePlayer.java');
     expect(np).toMatch(/return e != null \? e : fallback;/);
   });
 
   it('tells the assistant it worked, which is what was missing', () => {
-    expect(svc()).toMatch(/setState\(PlaybackState\.STATE_PLAYING/);
+    expect(svc()).toMatch(/PlaybackState\.STATE_PLAYING/);
+    expect(svc()).toMatch(/setState\(ok \? PlaybackState\.STATE_PLAYING/);
   });
 
   it('shows a notification, or Android stops the audio', () => {
     // Background audio with nothing in the shade is a foreground service
     // violation.
-    expect(svc()).toMatch(/PlaybackService\.ACTION_UPDATE/);
-    expect(svc()).toMatch(/startForegroundService/);
+    expect(JAVA('VoiceQueue.java')).toMatch(/PlaybackService\.ACTION_UPDATE/);
+    expect(JAVA('VoiceQueue.java')).toMatch(/startForegroundService/);
   });
 });
 
@@ -526,5 +527,75 @@ describe('walking in on music that is already playing', () => {
     const j = SRC.indexOf('setTimeout(checkPendingVoiceSearch');
     expect(i).toBeGreaterThan(0);
     expect(i).toBeLessThan(j);
+  });
+});
+
+describe('controlling music that has no page', () => {
+  const vq   = () => JAVA('VoiceQueue.java');
+  const play = () => JAVA('PlaybackService.java');
+  const plug = () => JAVA('NativeAudioPlugin.java');
+
+  it('answers next, previous, play/pause and stop without the app open', () => {
+    // Every control reaches the app's queue by broadcasting to a receiver
+    // the plugin registers, and that exists only while the WebView does.
+    // A spoken request has no page by definition, so all four did nothing.
+    const b = play().slice(play().indexOf('private void broadcast'));
+    const head = b.slice(0, 1400);
+    expect(head).toMatch(/ACTION_NEXT\.equals\(action\)[\s\S]{0,60}VoiceQueue\.next/);
+    expect(head).toMatch(/ACTION_PREV\.equals\(action\)[\s\S]{0,60}VoiceQueue\.prev/);
+    expect(head).toMatch(/ACTION_PLAY_PAUSE\.equals\(action\)[\s\S]{0,60}VoiceQueue\.toggle/);
+    expect(head).toMatch(/ACTION_CLOSE\.equals\(action\)[\s\S]{0,60}VoiceQueue\.stop/);
+  });
+
+  it('fixes the notification buttons by the same stroke', () => {
+    // They broadcast the same actions, so one chokepoint covers the lock
+    // screen, the notification, Bluetooth and "next song" together.
+    const b = play().slice(play().indexOf('private void broadcast'), play().indexOf('private void broadcast') + 1600);
+    expect(b).toMatch(/sendBroadcast\(i\);/);          // still the path with a page
+    expect(b.indexOf('VoiceQueue.next')).toBeLessThan(b.indexOf('sendBroadcast'));
+  });
+
+  it('never answers them when a page is there to do it properly', () => {
+    expect(play()).toMatch(/if \(!NativeAudioPlugin\.pageAttached\(\) && VoiceQueue\.active\(\)\)/);
+  });
+
+  it('stands down the moment a page attaches', () => {
+    // Otherwise both advance on a finished track and every other song is
+    // skipped.
+    expect(plug()).toMatch(/setEvents\(mine\);[\s\S]{0,160}pageTookOver\(\)/);
+    expect(plug()).toMatch(/VoiceQueue\.clear\(\)/);
+  });
+
+  it('shuffles when no name was said, and not otherwise', () => {
+    // "Play music" means a shuffle -- an alphabetical walk from A is nobody's
+    // idea of putting music on. A named album must stay in its own order.
+    expect(JAVA('MusicBrowserService.java'))
+      .toMatch(/VoiceQueue\.start\(getApplicationContext\(\), found\.tracks, q\.isEmpty\(\)\)/);
+    expect(vq()).toMatch(/if \(shuffle\) Collections\.shuffle\(items\)/);
+  });
+
+  it('reads the file itself rather than an address pointing at it', () => {
+    // Anything served by the WebView is unreachable with no page.
+    expect(vq()).toMatch(/p\.load\(t\.uri\.toString\(\), 0\)/);
+    expect(vq()).not.toMatch(/localhost|_capacitor_/);
+  });
+
+  it('stops at the end instead of running off the list', () => {
+    expect(vq()).toMatch(/if \(at \+ 1 >= items\.size\(\)\) \{ stop\(ctx\); return null; \}/);
+  });
+
+  it('treats previous on the first song as the first song', () => {
+    expect(vq()).toMatch(/if \(at > 0\) at--;/);
+  });
+
+  it('keeps the notification alive, or Android stops the audio', () => {
+    expect(vq()).toMatch(/PlaybackService\.ACTION_UPDATE/);
+    expect(vq()).toMatch(/startForegroundService/);
+  });
+
+  it('holds the queue in one place both services can reach', () => {
+    // It used to live in the browser service, where PlaybackService -- which
+    // owns the active session and therefore the buttons -- could not see it.
+    expect(JAVA('MusicBrowserService.java')).not.toMatch(/private List<VoiceLibrary\.Track>/);
   });
 });

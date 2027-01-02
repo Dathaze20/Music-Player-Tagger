@@ -7,6 +7,23 @@ so this file is what people see on the download page.
 Add a `## vX.Y.Z` section before tagging. Without one, the notes fall back to
 the commit subjects since the previous tag.
 
+## v2.2.0
+
+- **"Hey Google, play music on My Music" now shuffles**, as it does in the
+  app. It was playing your library alphabetically from the letter A, which is
+  nobody's idea of putting music on. Say an artist or an album and it still
+  plays in its proper order.
+
+- **"Hey Google, next song" works with the app closed** — and so does
+  everything else you can press: previous, play, pause, the buttons on the
+  notification, the lock screen, and a Bluetooth button.
+
+  None of them did. Every one of those reaches the app's queue the same way,
+  through a part of the app that only exists while the app is open. That was
+  fine while nothing could play without it. Now a spoken request can, so
+  pressing next on the notification of music your phone was audibly playing
+  was being ignored.
+
 ## v2.1.1
 
 - **Fixed: a song every other app on the phone plays could fail here**, with
