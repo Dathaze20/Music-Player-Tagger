@@ -477,3 +477,46 @@ describe('the native side, where a bug would only show on a phone', () => {
     expect(e.match(/catch \(Exception/g).length).toBeGreaterThanOrEqual(5);
   });
 });
+
+describe('bugs that only a careful read would find', () => {
+
+  it('reports paused the instant it is asked, as the element does', () => {
+    // Code that pauses and then immediately checks would otherwise be told the
+    // opposite, because Android's report arrives a moment later.
+    const h = makeAudio();
+    h.audio.src = 'content://x';
+    h.audio.play();
+    expect(h.audio.paused).toBe(false);
+    h.audio.pause();
+    expect(h.audio.paused).toBe(true);
+  });
+
+  it('lets Android correct it afterwards', () => {
+    const h = makeAudio();
+    h.audio.src = 'content://x';
+    h.audio.play();
+    h.emit('na_playing', { playing: false });   // it did not actually start
+    expect(h.audio.paused).toBe(true);
+  });
+
+  it('starts the fade when the sound starts, not when the file opens', () => {
+    // Opening is followed by however long the file takes to buffer. A fade
+    // timed from the open would run through all of it, and on a slow read the
+    // whole fade could finish before a note was heard.
+    const java = readFileSync(new URL(
+      '../android/app/src/main/java/io/github/dathaze20/mymusic/NativePlayer.java',
+      import.meta.url), 'utf8');
+    expect(java).toMatch(/private boolean fadeArmed/);
+    expect(java).toMatch(/if \(isPlaying && fadeArmed\) \{/);
+    // and the fade must not be kicked off from load()
+    const load = java.slice(java.indexOf('public void load(final String uri'));
+    expect(load.slice(0, 900)).not.toMatch(/startFadeIn\(/);
+  });
+
+  it('holds the new track silent until the fade takes hold', () => {
+    const java = readFileSync(new URL(
+      '../android/app/src/main/java/io/github/dathaze20/mymusic/NativePlayer.java',
+      import.meta.url), 'utf8');
+    expect(java).toMatch(/fadeFactor = fadeArmed \? 0\.0 : 1\.0;/);
+  });
+});

@@ -2510,11 +2510,21 @@ function createNativeAudio() {
     },
 
     // The app does audio.play().catch(...), so this has to be a promise.
+    //
+    // paused is set here rather than left to wait for Android to report back.
+    // The real element changes it the instant it is called, and code that
+    // pauses and then immediately asks whether it is paused would otherwise be
+    // told the opposite. The report that follows corrects it either way, so a
+    // play that fails still ends up honest.
     play: function() {
       if (!_src) return Promise.reject(new Error('no source'));
+      st.paused = false;
       return NA.play();
     },
-    pause: function() { NA.pause().catch(function() {}); },
+    pause: function() {
+      st.paused = true;
+      NA.pause().catch(function() {});
+    },
 
     // Only ever called as removeAttribute('src'), to let a finished track go.
     removeAttribute: function(name) {

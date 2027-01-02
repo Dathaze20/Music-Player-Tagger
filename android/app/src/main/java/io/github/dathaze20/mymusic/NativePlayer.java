@@ -129,6 +129,19 @@ public class NativePlayer {
     private static final long FADE_STEP_MS = 50;
     private Runnable fadeStep;
 
+    /**
+     * The fade this track is owed, held until it actually starts playing.
+     *
+     * Starting the clock when the file is opened is wrong: opening is followed
+     * by however long the file takes to buffer, and the fade would be running
+     * through all of it. On a slow read the whole fade could elapse before a
+     * note was heard, and the track would begin at full volume having faded
+     * in to an empty room. So the length is remembered here and the ramp
+     * starts on the first moment the player reports it is really playing.
+     */
+    private double pendingFadeSeconds = 0;
+    private boolean fadeArmed = false;
+
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (player == null) return;
@@ -202,6 +215,12 @@ public class NativePlayer {
 
             @Override public void onIsPlayingChanged(boolean isPlaying) {
                 cachedPlaying = isPlaying;
+                // The fade belongs to the start of the sound, not to the start
+                // of the loading. This is the first moment there is any.
+                if (isPlaying && fadeArmed) {
+                    fadeArmed = false;
+                    startFadeIn(pendingFadeSeconds);
+                }
                 if (isPlaying) startTicking(); else stopTicking();
                 Events e = events;
                 if (e != null) e.onPlayingChanged(isPlaying);
@@ -275,7 +294,14 @@ public class NativePlayer {
             p.setPlayWhenReady(false);
             p.setMediaItem(MediaItem.fromUri(Uri.parse(uri)));
             p.prepare();
-            startFadeIn(fadeInSeconds);
+            // Silent from here until it starts, so the fade has something to
+            // come up from. Without this the first instant of the track is at
+            // full volume before the ramp takes hold.
+            if (fadeStep != null) main.removeCallbacks(fadeStep);
+            pendingFadeSeconds = fadeInSeconds;
+            fadeArmed = fadeInSeconds > 0;
+            fadeFactor = fadeArmed ? 0.0 : 1.0;
+            applyVolume();
         }});
     }
 
@@ -408,6 +434,8 @@ public class NativePlayer {
         // fadeStep is null until the first fade.
         if (fadeStep != null) main.removeCallbacks(fadeStep);
         fadeFactor = 1.0;
+        fadeArmed = false;
+        pendingFadeSeconds = 0;
         stopTicking();
         eq.release();
         if (player != null) {
