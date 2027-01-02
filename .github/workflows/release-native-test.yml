@@ -18,15 +18,20 @@ name: Publish Native Test Build
 # The app it builds carries its own application id, so Android installs it
 # beside the real one rather than over it. Nothing here touches the real app.
 #
-# Fired by pushing a native-test-* tag, not by hand from the Actions page.
-# GitHub only offers a workflow to be run by hand once it is on the default
-# branch, and this one is deliberately not: keeping it off main is part of
-# keeping the test build away from the real app. A tag carries the branch's own
-# copy of this file, so it runs from here. native-test-* cannot be mistaken for
-# the real release workflow's v* either.
+# Fired by a push to this branch whose commit message carries [test-build].
+#
+# Not by hand from the Actions page: GitHub only offers that once a workflow is
+# on the default branch, and this one is deliberately not there -- keeping it
+# off main is part of keeping the test build away from the real app. Not by tag
+# either, which would have been tidier: this session is allowed to push the
+# branch and nothing else.
+#
+# Hence the marker. Every ordinary commit here would otherwise publish a
+# release, and a branch that publishes on every push is a branch nobody can
+# work on.
 on:
   push:
-    tags: ['native-test-*']
+    branches: ['claude/native-playback']
   workflow_dispatch:
 
 permissions:
@@ -35,6 +40,9 @@ permissions:
 jobs:
   native-test:
     runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[test-build]')
 
     steps:
       - name: Checkout repository
@@ -157,11 +165,9 @@ jobs:
           Marked as a pre-release on purpose, so the real app's updater ignores it.
           NOTES_EOF
           sed -i 's/^          //' "$RUNNER_TEMP/notes.md"
-          TAG="${GITHUB_REF_NAME}"
-          case "$TAG" in native-test-*) ;; *) TAG="native-test-${{ github.run_number }}";; esac
-          # No --target: a tag push means the tag already exists, and naming a
-          # target for an existing tag is refused.
-          gh release create "$TAG" dist/*.apk \
+          # The tag does not exist yet; gh creates it at --target.
+          gh release create "native-test-${{ github.run_number }}" dist/*.apk \
             --title "My Music Native -- test build ${{ github.run_number }}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            --prerelease
+            --prerelease \
+            --target "${{ github.sha }}"
