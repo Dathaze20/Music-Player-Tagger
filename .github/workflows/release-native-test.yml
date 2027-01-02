@@ -17,7 +17,16 @@ name: Publish Native Test Build
 #
 # The app it builds carries its own application id, so Android installs it
 # beside the real one rather than over it. Nothing here touches the real app.
+#
+# Fired by pushing a native-test-* tag, not by hand from the Actions page.
+# GitHub only offers a workflow to be run by hand once it is on the default
+# branch, and this one is deliberately not: keeping it off main is part of
+# keeping the test build away from the real app. A tag carries the branch's own
+# copy of this file, so it runs from here. native-test-* cannot be mistaken for
+# the real release workflow's v* either.
 on:
+  push:
+    tags: ['native-test-*']
   workflow_dispatch:
 
 permissions:
@@ -148,8 +157,11 @@ jobs:
           Marked as a pre-release on purpose, so the real app's updater ignores it.
           NOTES_EOF
           sed -i 's/^          //' "$RUNNER_TEMP/notes.md"
-          gh release create "native-test-${{ github.run_number }}" dist/*.apk \
+          TAG="${GITHUB_REF_NAME}"
+          case "$TAG" in native-test-*) ;; *) TAG="native-test-${{ github.run_number }}";; esac
+          # No --target: a tag push means the tag already exists, and naming a
+          # target for an existing tag is refused.
+          gh release create "$TAG" dist/*.apk \
             --title "My Music Native -- test build ${{ github.run_number }}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            --prerelease \
-            --target "${{ github.sha }}"
+            --prerelease
