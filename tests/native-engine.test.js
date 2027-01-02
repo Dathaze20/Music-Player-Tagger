@@ -533,8 +533,12 @@ describe('bugs hunted in the equaliser and the plugin', () => {
     // order is not guaranteed. Clearing blindly would throw away the live
     // listener: the music would play on while the app heard nothing about it,
     // which is a frozen seek bar and a track that never advances.
-    expect(java('NativeAudioPlugin.java')).toMatch(/p\.clearEventsIf\(mine\)/);
-    expect(java('NativeAudioPlugin.java')).not.toMatch(/shared\.setEvents\(null\)/);
+    const src = java('NativeAudioPlugin.java');
+    expect(src).toMatch(/p\.clearEventsIf\(mine\)/);
+    // Scoped to the teardown: releaseShared clears unconditionally and should,
+    // because there the app is being dismissed outright rather than rebuilt.
+    const i = src.indexOf('protected void handleOnDestroy');
+    expect(src.slice(i, i + 400)).not.toMatch(/setEvents\(null\)/);
     expect(java('NativePlayer.java')).toMatch(/clearEventsIf\(Events e\) \{\s*\n\s*if \(events == e\) events = null;/);
   });
 
@@ -609,5 +613,57 @@ describe('bugs hunted in the web-side stand-in', () => {
       '../android/app/src/main/java/io/github/dathaze20/mymusic/NativePlayer.java',
       import.meta.url), 'utf8');
     expect(java).toMatch(/if \(!durationSent\) reportDuration\(\);/);
+  });
+});
+
+describe('bugs hunted in the activity, the service and the widget', () => {
+  const java = (f) => readFileSync(new URL(
+    '../android/app/src/main/java/io/github/dathaze20/mymusic/' + f, import.meta.url), 'utf8');
+
+  it('does not resume what already resumes itself', () => {
+    // The resume watch exists because Chromium paused on an interruption and
+    // only came back when the app was reopened. The Android player handles
+    // focus itself. Watching as well means two things resuming one song, and
+    // a two-second poll can look between the call ending and the focus
+    // returning -- see nothing playing, call the speaker free, and send a
+    // resume into a player already resuming.
+    expect(java('PlaybackService.java'))
+      .toMatch(/if \(NativeAudioPlugin\.isNativeEngaged\(\)\) \{[\s\S]{0,200}?return;/);
+  });
+
+  it('knows whether the Android player is in charge without new state', () => {
+    expect(java('NativeAudioPlugin.java'))
+      .toMatch(/return shared != null && shared\.hasSource\(\)/);
+    expect(java('NativePlayer.java')).toMatch(/hasSource = true;/);
+  });
+
+  it('stops the music when the app is swiped away', () => {
+    // It used to stop by itself: it lived in the WebView and died with the
+    // task. The Android player does not, so stopping the service alone would
+    // take the notification away and leave the music playing with nothing to
+    // stop it by.
+    const s = java('PlaybackService.java');
+    const i = s.indexOf('public void onTaskRemoved');
+    expect(s.slice(i, i + 1200)).toMatch(/NativeAudioPlugin\.releaseShared\(\)/);
+  });
+
+  it('tells the two widgets apart in the picker', () => {
+    const flavour = readFileSync(new URL(
+      '../android/app/src/nativeaudio/res/values/strings.xml', import.meta.url), 'utf8');
+    // Without this both installs offer a widget called "My Music", with
+    // nothing to say which app each belongs to.
+    expect(flavour).toMatch(/name="widget_name">My Music Native</);
+    expect(flavour).toMatch(/name="app_name">My Music Native</);
+  });
+
+  it('installs beside the real app rather than over it', () => {
+    const manifest = readFileSync(new URL(
+      '../android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+    // A provider authority that collided with an installed app would refuse to
+    // install at all. This one is built from the application id, which the
+    // flavour suffixes.
+    expect(manifest).toMatch(/android:authorities="\$\{applicationId\}\.fileprovider"/);
+    const gradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
+    expect(gradle).toMatch(/applicationIdSuffix ['"]\.nativeaudio['"]/);
   });
 });

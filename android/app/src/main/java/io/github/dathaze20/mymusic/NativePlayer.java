@@ -167,6 +167,10 @@ public class NativePlayer {
         this.context = context.getApplicationContext();
     }
 
+    /** Whether a file has been handed to this player. */
+    public boolean hasSource() { return hasSource; }
+    private volatile boolean hasSource = false;
+
     /** Attach the current listener, or pass null when it goes away. */
     public void setEvents(Events e) { this.events = e; }
 
@@ -310,6 +314,7 @@ public class NativePlayer {
             p.setPlayWhenReady(false);
             p.setMediaItem(MediaItem.fromUri(Uri.parse(uri)));
             p.prepare();
+            hasSource = true;
             // Silent from here until it starts, so the fade has something to
             // come up from. Without this the first instant of the track is at
             // full volume before the ramp takes hold.

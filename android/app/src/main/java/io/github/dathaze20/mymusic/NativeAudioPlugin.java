@@ -40,6 +40,31 @@ public class NativeAudioPlugin extends Plugin {
     }
 
     /**
+     * Stop and let go of the player, for code outside the WebView.
+     *
+     * Only for the app being dismissed outright. Nothing else should call it:
+     * the whole point of the player being static is that it survives the
+     * screen going away.
+     */
+    public static synchronized void releaseShared() {
+        if (shared != null) {
+            shared.setEvents(null);
+            shared.release();
+            shared = null;
+        }
+    }
+
+    /**
+     * Whether the Android player is the one playing, for code outside the
+     * WebView to ask. The engine is chosen at runtime and that choice lives in
+     * the web layer, so a service cannot read it -- but a player holding a
+     * file is the same fact from the other side, and needs no new state.
+     */
+    public static synchronized boolean isNativeEngaged() {
+        return shared != null && shared.hasSource();
+    }
+
+    /**
      * This instance's own listener, kept so that going away can be told apart
      * from having been replaced. See handleOnDestroy.
      */
