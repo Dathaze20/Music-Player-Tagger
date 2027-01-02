@@ -337,8 +337,26 @@ describe('the equaliser and boost', () => {
 
 describe('choosing the engine', () => {
 
-  it('is off unless switched on', () => {
-    expect(app).toMatch(/localStorage\.getItem\('mymusic_engine'\) === 'native'/);
+  it('is what runs unless the original was chosen on purpose', () => {
+    // Android's own player is the default now. Only an explicit "web" opts
+    // out, so someone who chose the original keeps it and everyone who has
+    // chosen nothing is moved across.
+    expect(app).toMatch(/localStorage\.getItem\('mymusic_engine'\) !== 'web'/);
+  });
+
+  it('falls back to the new engine if localStorage cannot be read', () => {
+    const i = app.indexOf('var NATIVE_ENGINE');
+    expect(app.slice(i, i + 260)).toMatch(/catch \(e\) \{ return true; \}/);
+  });
+
+  it('puts the way back in the menu, not behind five taps', () => {
+    // A default that cannot be undone by the person it goes wrong for is not
+    // a safe default.
+    const html = readFileSync(new URL('../www/index.html', import.meta.url), 'utf8');
+    expect(html).toMatch(/<button class="drawer-item" id="engineBtn">/);
+    expect(html).not.toMatch(/<button class="drawer-item hidden" id="engineBtn">/);
+    // and the unlock no longer claims to add it
+    expect(app).not.toMatch(/Playback Diagnostics and Playback Engine added/);
   });
 
   it('falls back to the real element with no plugin, so a browser still works', () => {

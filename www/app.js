@@ -2494,9 +2494,19 @@ var _startupReconciled = false; // the once-per-launch URL refresh + MediaStore 
 // Known gap, by design for now: the equaliser, volume boost and crossfade are
 // built on Web Audio, which can only tap a real element. With this engine on
 // they are inactive. They come back on Android's own audio effects next.
+// Android's own player is what runs now, and the default for anyone who has
+// never chosen. It holds the audio in a service Android respects rather than
+// in a web page the system is free to freeze the moment you look at
+// something else, which is why playback survives switching apps, and why the
+// lock screen follows the track instead of guessing at it.
+//
+// Only an explicit "web" keeps the original, so someone who chose it keeps
+// it. Anyone who has chosen nothing is moved across, and the switch below is
+// in the menu in plain sight rather than behind five taps -- a default that
+// cannot be undone by the person it goes wrong for is not a safe default.
 var NATIVE_ENGINE = (function() {
-  try { return localStorage.getItem('mymusic_engine') === 'native'; }
-  catch (e) { return false; }
+  try { return localStorage.getItem('mymusic_engine') !== 'web'; }
+  catch (e) { return true; }
 })();
 
 // The equaliser and the boost live on the Android side when the native engine
@@ -12170,9 +12180,10 @@ function showEngineSheet() {
   };
   openBottomSheet(
     _sheetHeader('Playback Engine',
-      'Which part of the app actually plays the sound. If anything at all goes '
-      + 'wrong, come back here and choose the original \u2014 it is still there '
-      + 'and unchanged.'),
+      'Which part of the app actually plays the sound. Android\u2019s own player '
+      + 'is used now \u2014 it keeps the music going when you switch to another '
+      + 'app. If anything at all goes wrong, come back here and choose the '
+      + 'original: it is still there and unchanged.'),
     [
       { icon: now === 'web' ? '&#10003;' : '&#9675;',
         label: 'Original' + (now === 'web' ? ' (in use)' : ''),
@@ -12214,9 +12225,7 @@ function _diagUnlockTap() {
   if (++_diag.unlock < 5) return;
   _diag.unlock = 0;
   var b = document.getElementById('diagBtn');
-  var g = document.getElementById('engineBtn');
-  if (g) g.classList.remove('hidden');
-  if (b) { b.classList.remove('hidden'); showToast('Playback Diagnostics and Playback Engine added to this menu'); }
+  if (b) { b.classList.remove('hidden'); showToast('Playback Diagnostics added to this menu'); }
 }
 
 function _showAppVersion() {
