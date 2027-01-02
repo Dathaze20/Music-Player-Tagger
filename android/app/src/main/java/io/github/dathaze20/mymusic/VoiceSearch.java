@@ -1,7 +1,6 @@
 package io.github.dathaze20.mymusic;
 
 import android.app.SearchManager;
-import android.content.Context;
 import android.content.Intent;
 import android.provider.MediaStore;
 
@@ -76,19 +75,10 @@ public final class VoiceSearch {
         return pending != null;
     }
 
-    /**
-     * Bring the app to the front carrying a spoken request. Used by the media
-     * browser service, which can be reached while the app is not running at
-     * all: playback lives in the WebView, so there is nothing to play with
-     * until the activity is up.
-     */
-    public static void openAppWith(Context ctx, String query) {
-        try {
-            Intent i = new Intent(ctx, MainActivity.class);
-            i.setAction(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH);
-            i.putExtra(SearchManager.QUERY, query == null ? "" : query);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            ctx.startActivity(i);
-        } catch (Exception ignored) {}
-    }
+    // There was an openAppWith here that started MainActivity from the media
+    // browser service. Android 10 blocks a background service from opening a
+    // window, so it failed silently into a swallowed exception on every phone
+    // sold since 2019, and the assistant reported an error with no cause it
+    // could name. Google's guidance is that a media browser service must
+    // never launch an activity; MusicBrowserService plays instead.
 }
