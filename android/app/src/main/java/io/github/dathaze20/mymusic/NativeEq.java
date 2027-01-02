@@ -101,6 +101,20 @@ public class NativeEq {
         try {
             short[] range = eq.getBandLevelRange();   // millibels: [min, max]
             short devMin = range[0], devMax = range[1];
+            short bandCount = eq.getNumberOfBands();
+            if (bandCount <= 0) return;
+
+            // Two of our frequencies can land on the same band of the device.
+            // Five bands is the usual layout and the one these frequencies come
+            // from, but a phone is free to offer three, and then 60 Hz and
+            // 230 Hz both resolve to its lowest band. Setting each in turn
+            // would leave whichever came last, so Deep bass would quietly lose
+            // to Bass and moving it would appear to do nothing.
+            //
+            // Summed and averaged instead: a band carrying two of our controls
+            // gets what they asked for between them.
+            double[] sum = new double[bandCount];
+            int[] count = new int[bandCount];
 
             for (int i = 0; i < FREQS.length; i++) {
                 // Ask the device which band covers this frequency rather than
@@ -111,12 +125,17 @@ public class NativeEq {
                 } catch (Exception e) {
                     continue;
                 }
-                if (band < 0 || band >= eq.getNumberOfBands()) continue;
+                if (band < 0 || band >= bandCount) continue;
+                sum[band] += clampDb(gains[i]);
+                count[band]++;
+            }
 
-                int millibels = (int) Math.round(clampDb(gains[i]) * 100);
+            for (short band = 0; band < bandCount; band++) {
+                if (count[band] == 0) continue;     // a band we do not control
+                double db = sum[band] / count[band];
+                int millibels = (int) Math.round(db * 100);
                 if (millibels < devMin) millibels = devMin;
                 if (millibels > devMax) millibels = devMax;
-
                 eq.setBandLevel(band, (short) millibels);
             }
         } catch (Exception e) {
@@ -129,7 +148,10 @@ public class NativeEq {
         if (b == null) return;
         try {
             // LoudnessEnhancer takes millibels and only lifts, never cuts.
-            b.setTargetGain((int) Math.round(Math.max(0, boostDb) * 100));
+            // Bounded at both ends: the app offers 0, 4, 8 and 12 dB, and a
+            // value from anywhere else must not be handed to the hardware.
+            double db = Math.max(0, Math.min(APP_MAX_DB, boostDb));
+            b.setTargetGain((int) Math.round(db * 100));
         } catch (Exception e) {
             Log.w(TAG, "could not set boost: " + e);
         }

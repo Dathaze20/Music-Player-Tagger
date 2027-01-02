@@ -39,9 +39,15 @@ public class NativeAudioPlugin extends Plugin {
         return shared;
     }
 
+    /**
+     * This instance's own listener, kept so that going away can be told apart
+     * from having been replaced. See handleOnDestroy.
+     */
+    private NativePlayer.Events mine;
+
     @Override
     public void load() {
-        player(getContext()).setEvents(new NativePlayer.Events() {
+        mine = new NativePlayer.Events() {
             @Override public void onReady() { emit("ready", new JSObject()); }
 
             @Override public void onDuration(double seconds) {
@@ -61,7 +67,8 @@ public class NativeAudioPlugin extends Plugin {
             @Override public void onError(String message) {
                 emit("error", new JSObject().put("message", message));
             }
-        });
+        };
+        player(getContext()).setEvents(mine);
     }
 
     /**
@@ -80,10 +87,20 @@ public class NativeAudioPlugin extends Plugin {
     /**
      * Detach from this WebView without touching the player. Capacitor calls
      * this when the activity goes; the sound is meant to outlast it.
+     *
+     * Only clears the listener if it is still this instance's own. Rotating
+     * the phone destroys one activity and builds another, and the order is not
+     * guaranteed: if the new plugin has already registered its listener when
+     * the old one is torn down, clearing blindly would throw away the live
+     * listener instead of the dead one. The music would carry on playing while
+     * the app heard nothing about it — a frozen seek bar and a track that
+     * never advances, which is the very complaint this engine exists to fix.
      */
     @Override
     protected void handleOnDestroy() {
-        if (shared != null) shared.setEvents(null);
+        NativePlayer p = shared;
+        if (p != null && mine != null) p.clearEventsIf(mine);
+        mine = null;
     }
 
     /**

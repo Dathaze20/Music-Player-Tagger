@@ -520,3 +520,43 @@ describe('bugs that only a careful read would find', () => {
     expect(java).toMatch(/fadeFactor = fadeArmed \? 0\.0 : 1\.0;/);
   });
 });
+
+describe('bugs hunted in the equaliser and the plugin', () => {
+  const java = (f) => readFileSync(new URL(
+    '../android/app/src/main/java/io/github/dathaze20/mymusic/' + f, import.meta.url), 'utf8');
+
+  it('a plugin going away does not unhook a newer one\'s listener', () => {
+    // Rotating the phone destroys one activity and builds another, and the
+    // order is not guaranteed. Clearing blindly would throw away the live
+    // listener: the music would play on while the app heard nothing about it,
+    // which is a frozen seek bar and a track that never advances.
+    expect(java('NativeAudioPlugin.java')).toMatch(/p\.clearEventsIf\(mine\)/);
+    expect(java('NativeAudioPlugin.java')).not.toMatch(/shared\.setEvents\(null\)/);
+    expect(java('NativePlayer.java')).toMatch(/clearEventsIf\(Events e\) \{\s*\n\s*if \(events == e\) events = null;/);
+  });
+
+  it('shares a band between two controls instead of letting one win', () => {
+    // Five bands is the usual layout and where these frequencies come from,
+    // but a phone may offer three — and then 60Hz and 230Hz resolve to the
+    // same one. Setting each in turn would leave whichever came last, so Deep
+    // bass would quietly lose to Bass and moving it would appear to do nothing.
+    const e = java('NativeEq.java');
+    expect(e).toMatch(/sum\[band\] \+= clampDb\(gains\[i\]\)/);
+    expect(e).toMatch(/double db = sum\[band\] \/ count\[band\]/);
+    expect(e).toMatch(/if \(count\[band\] == 0\) continue/);
+  });
+
+  it('refuses to hand the hardware a boost outside what the app offers', () => {
+    expect(java('NativeEq.java')).toMatch(/Math\.max\(0, Math\.min\(APP_MAX_DB, boostDb\)\)/);
+  });
+
+  it('copes with a device reporting no bands at all', () => {
+    expect(java('NativeEq.java')).toMatch(/if \(bandCount <= 0\) return/);
+  });
+
+  it('keeps each band level inside what the device accepts', () => {
+    const e = java('NativeEq.java');
+    expect(e).toMatch(/if \(millibels < devMin\) millibels = devMin/);
+    expect(e).toMatch(/if \(millibels > devMax\) millibels = devMax/);
+  });
+});

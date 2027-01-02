@@ -165,6 +165,17 @@ public class NativePlayer {
     /** Attach the current listener, or pass null when it goes away. */
     public void setEvents(Events e) { this.events = e; }
 
+    /**
+     * Clear the listener only if it is still the one given.
+     *
+     * A plugin being torn down must not unhook a listener that a newer one has
+     * already installed. Rotating the phone builds a new activity and destroys
+     * the old one, and the order between those is not guaranteed.
+     */
+    public synchronized void clearEventsIf(Events e) {
+        if (events == e) events = null;
+    }
+
     /** Built on first use: an idle player still holds a codec and a thread. */
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     private ExoPlayer ensurePlayer() {
