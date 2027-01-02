@@ -2394,6 +2394,25 @@ var NATIVE_ENGINE = (function() {
   catch (e) { return false; }
 })();
 
+// The equaliser and the boost live on the Android side when the native engine
+// is in use, because Web Audio can only attach to a real element. These are
+// no-ops otherwise, so the existing code path is untouched.
+function _nativeAudioPlugin() {
+  if (!NATIVE_ENGINE) return null;
+  return (window.Capacitor && window.Capacitor.Plugins
+          && window.Capacitor.Plugins.NativeAudio) || null;
+}
+
+function _nativeSendEq() {
+  var NA = _nativeAudioPlugin();
+  if (NA) NA.setEq({ gains: eqGains.slice() }).catch(function() {});
+}
+
+function _nativeSendBoost() {
+  var NA = _nativeAudioPlugin();
+  if (NA) NA.setBoost({ db: loudInfo().db }).catch(function() {});
+}
+
 function createNativeAudio() {
   var NA = (window.Capacitor && window.Capacitor.Plugins
              && window.Capacitor.Plugins.NativeAudio) || null;
@@ -2416,6 +2435,13 @@ function createNativeAudio() {
 
   NA.addListener('na_ready', function() {
     st.readyState = 4;            // HAVE_ENOUGH_DATA, which is what this means
+    // The effects hang off an audio session, and a session starts flat. The
+    // device is allowed to hand out a new one — a change of output route is
+    // enough on some phones — so the settings are re-sent for each track
+    // rather than once at startup. It is a message per song against someone
+    // wondering why their bass quietly went away.
+    _nativeSendEq();
+    _nativeSendBoost();
     fire('canplay');
   });
   NA.addListener('na_duration', function(d) {
@@ -2518,6 +2544,11 @@ function createNativeAudio() {
 
     nativeEngine: true,
   };
+
+  // The saved equaliser and boost, sent before anything plays. Without this
+  // the app would look set up while sounding flat until a slider was touched.
+  _nativeSendEq();
+  _nativeSendBoost();
 
   return api;
 }
@@ -7097,6 +7128,7 @@ function _loudSetChain(on) {
 
 // Move the lift, smoothly — a step change in gain is an audible click.
 function applyLoudness() {
+  _nativeSendBoost();
   if (!_audioCtx || !_loudGain) return;
   var db = loudInfo().db;
   var target = loudGainValue(db);
@@ -7354,6 +7386,7 @@ function prepareAudioOutput(wantFade) {
 }
 
 function applyEqGains() {
+  _nativeSendEq();
   if (!_eqNodes.length) return;
   _eqNodes.forEach(function(node, i) { node.gain.value = eqGains[i]; });
   localStorage.setItem('eqSettings', JSON.stringify({ gains: eqGains, xfade: crossfadeDur, loud: loudLevel }));

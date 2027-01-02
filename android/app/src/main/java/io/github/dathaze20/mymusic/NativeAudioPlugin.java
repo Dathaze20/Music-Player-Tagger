@@ -137,6 +137,51 @@ public class NativeAudioPlugin extends Plugin {
     }
 
     /**
+     * The equaliser: one gain in decibels per band, in the order app.js keeps
+     * them. Sent whenever a slider moves and once on startup, because the
+     * effect is attached to an audio session and a new session starts flat.
+     */
+    @PluginMethod
+    public void setEq(PluginCall call) {
+        com.getcapacitor.JSArray arr = call.getArray("gains");
+        if (arr == null) { call.reject("no gains"); return; }
+        try {
+            java.util.List<Object> list = arr.toList();
+            double[] gains = new double[list.size()];
+            for (int i = 0; i < list.size(); i++) {
+                Object v = list.get(i);
+                gains[i] = (v instanceof Number) ? ((Number) v).doubleValue() : 0;
+            }
+            player(getContext()).setEqGains(gains);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("bad gains: " + e.getMessage());
+        }
+    }
+
+    /** The volume lift in decibels: 0, 4, 8 or 12 as the app offers them. */
+    @PluginMethod
+    public void setBoost(PluginCall call) {
+        Double db = call.getDouble("db");
+        if (db == null) { call.reject("no db"); return; }
+        player(getContext()).setBoost(db);
+        call.resolve();
+    }
+
+    /**
+     * Whether the device actually gave us these effects. Either can be refused
+     * by the hardware or taken by another app, and the app should be able to
+     * say so rather than leave someone moving a slider that does nothing.
+     */
+    @PluginMethod
+    public void getEffects(PluginCall call) {
+        NativePlayer p = player(getContext());
+        call.resolve(new JSObject()
+            .put("equalizer", p.hasEqualizer())
+            .put("boost", p.hasBooster()));
+    }
+
+    /**
      * Where playback actually is. Asked for when a WebView comes back after
      * being reclaimed: the app has to find out what the music has been doing
      * without it, rather than assume it stopped.

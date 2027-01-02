@@ -31,12 +31,19 @@ function makeAudio() {
   const NativeAudio = {
     open: ok('open'), play: ok('play'), pause: ok('pause'), seek: ok('seek'),
     setVolume: ok('setVolume'), setRate: ok('setRate'),
+    setEq: ok('setEq'), setBoost: ok('setBoost'),
     getState: () => { calls.push(['getState']); return Promise.resolve(state); },
     addListener: (ev, fn) => { handlers[ev] = fn; },
   };
   let state = { currentTime: 0, duration: 0, playing: false };
 
   const audio = new Function('window', 'Promise', `
+    const NATIVE_ENGINE = true;
+    const eqGains = [0, 0, 0, 0, 0];
+    const loudInfo = () => ({ db: 0 });
+    ${block('_nativeAudioPlugin')}
+    ${block('_nativeSendEq')}
+    ${block('_nativeSendBoost')}
     ${block('createNativeAudio')}
     return createNativeAudio();
   `)({ Capacitor: { Plugins: { NativeAudio } } }, Promise);
@@ -282,6 +289,45 @@ describe('coming back after Android reclaimed the WebView', () => {
   });
 });
 
+describe('the equaliser and boost', () => {
+  // They hang off an audio session, and a session starts flat. If the app
+  // never sends them, it looks set up while sounding flat — which would read
+  // as "the native engine ruined my sound".
+
+  it('sends the saved settings before anything plays', () => {
+    const h = makeAudio();
+    expect(h.called('setEq').length).toBeGreaterThan(0);
+    expect(h.called('setBoost').length).toBeGreaterThan(0);
+  });
+
+  it('re-sends them for each track, in case the session changed', () => {
+    const h = makeAudio();
+    const before = h.called('setEq').length;
+    h.emit('na_ready');
+    expect(h.called('setEq').length).toBe(before + 1);
+  });
+
+  it('sends one gain per band, as decibels', () => {
+    const h = makeAudio();
+    expect(h.called('setEq')[0][1].gains).toHaveLength(5);
+  });
+
+  it('is applied by the same function the sliders already call', () => {
+    // So a slider move reaches Android without a second code path.
+    expect(app).toMatch(/function applyEqGains\(\) \{\n  _nativeSendEq\(\);/);
+    expect(app).toMatch(/function applyLoudness\(\) \{\n  _nativeSendBoost\(\);/);
+  });
+
+  it('does nothing at all when the engine is off', () => {
+    const plugin = new Function('window', `
+      const NATIVE_ENGINE = false;
+      ${block('_nativeAudioPlugin')}
+      return _nativeAudioPlugin();
+    `)({ Capacitor: { Plugins: { NativeAudio: {} } } });
+    expect(plugin).toBe(null);
+  });
+});
+
 describe('choosing the engine', () => {
 
   it('is off unless switched on', () => {
@@ -294,6 +340,12 @@ describe('choosing the engine', () => {
 
   it('returns null when the plugin is absent rather than half a player', () => {
     const audio = new Function('window', `
+      const NATIVE_ENGINE = true;
+      const eqGains = [0, 0, 0, 0, 0];
+      const loudInfo = () => ({ db: 0 });
+      ${block('_nativeAudioPlugin')}
+      ${block('_nativeSendEq')}
+      ${block('_nativeSendBoost')}
       ${block('createNativeAudio')}
       return createNativeAudio();
     `)({});

@@ -1,6 +1,7 @@
 package io.github.dathaze20.mymusic;
 
 import android.content.Context;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -79,6 +80,12 @@ public class NativePlayer {
     private ExoPlayer player;
 
     /**
+     * The equaliser and volume boost. They attach to an audio session rather
+     * than to a player, so they are kept here alongside the one that owns it.
+     */
+    private final NativeEq eq = new NativeEq();
+
+    /**
      * Whether the length of the current file has been reported. ExoPlayer
      * settles on a duration partway through preparing, and can mention it more
      * than once; the app wants to hear it the first time it is genuinely known.
@@ -111,10 +118,28 @@ public class NativePlayer {
     public void setEvents(Events e) { this.events = e; }
 
     /** Built on first use: an idle player still holds a codec and a thread. */
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     private ExoPlayer ensurePlayer() {
         if (player != null) return player;
 
         player = new ExoPlayer.Builder(context).build();
+
+        // Make the audio session ourselves instead of waiting to be told what
+        // it is. ExoPlayer settles on one partway through preparing, and
+        // effects can only be attached once it exists — so asking for it later
+        // means a race, and losing that race means the first song of a session
+        // plays with the equaliser silently doing nothing.
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            int session = am != null ? am.generateAudioSessionId() : AudioManager.ERROR;
+            if (session != AudioManager.ERROR) {
+                player.setAudioSessionId(session);
+                eq.attach(session);
+            }
+        } catch (Exception e) {
+            // An equaliser is worth having and not worth failing over.
+            Log.w(TAG, "could not set up the audio session: " + e);
+        }
 
         // Tell Android this is music. Without it the player is treated as a
         // generic stream, which costs the automatic pause when headphones are
@@ -224,6 +249,18 @@ public class NativePlayer {
             new androidx.media3.common.PlaybackParameters((float) r));
     }
 
+    /** Band gains in decibels, in the order app.js keeps them. */
+    public void setEqGains(double[] gains) { eq.setGains(gains); }
+
+    /** The volume lift in decibels. */
+    public void setBoost(double db) { eq.setBoost(db); }
+
+    /** Whether the device actually gave us an equaliser. */
+    public boolean hasEqualizer() { return eq.hasEqualizer(); }
+
+    /** Whether the device actually gave us a volume boost. */
+    public boolean hasBooster() { return eq.hasBooster(); }
+
     public double getPosition() {
         return player == null ? 0 : player.getCurrentPosition() / 1000.0;
     }
@@ -245,6 +282,7 @@ public class NativePlayer {
      */
     public void release() {
         stopTicking();
+        eq.release();
         if (player != null) {
             player.release();
             player = null;
