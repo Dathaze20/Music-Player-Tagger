@@ -5313,6 +5313,62 @@ function repeatPillLabel() {
   return repeatMode === 'one' ? 'Repeat 1' : 'Repeat';
 }
 
+/**
+ * Make the control row fit without moving anything or cropping a word.
+ *
+ * Repeat and Shuffle sit either side of the transport, next to the forward
+ * and back buttons, and that is where they stay: it is the layout the app is
+ * used with, and it is the one that reads properly in landscape on a screen.
+ *
+ * They are words rather than symbols on purpose -- two unlabelled arrows meant
+ * guessing which was which, and whether either was on. So the words cannot be
+ * shortened either, and the old fixed 62px capsule was exactly the width of
+ * "Repeat 1" and a crop of anything wider. Android scales text in a WebView
+ * with the system font size setting, so at 115% and up the word was being cut
+ * in half, on the phones of the people who most need to read it.
+ *
+ * What gives instead is the space around them. The capsules take the width
+ * their text actually needs, both the same so the play button stays centred
+ * and does not shift as the label cycles under the thumb. If the row is still
+ * wider than the screen, the whole row scales down together -- every control
+ * in proportion, the layout intact, the words whole. A floor stops it
+ * shrinking past the point of being hittable; below that the row simply keeps
+ * its minimum and the screen's padding absorbs the rest.
+ */
+function _npFitControls() {
+  var row = document.querySelector('.np-main-controls');
+  if (!row) return;
+  var rep = document.getElementById('npRepeat');
+  var shuf = document.getElementById('npShuffle');
+  if (!rep || !shuf) return;
+
+  row.style.removeProperty('transform');
+  row.style.removeProperty('width');
+
+  // Equal capsules, each as wide as the wider label needs. setProperty with
+  // priority because the rule says `width: auto !important`, which an
+  // ordinary inline style loses to.
+  rep.style.removeProperty('width');
+  shuf.style.removeProperty('width');
+  var widest = Math.ceil(Math.max(rep.getBoundingClientRect().width,
+                                  shuf.getBoundingClientRect().width));
+  if (widest > 0) {
+    rep.style.setProperty('width', widest + 'px', 'important');
+    shuf.style.setProperty('width', widest + 'px', 'important');
+  }
+
+  // Nothing in the row shrinks on its own, so overflow is the honest signal.
+  var need = row.scrollWidth;
+  var have = row.clientWidth;
+  if (need > have + 1 && have > 0) {
+    // 0.82 keeps the smallest control above a usable size; past that the row
+    // is as small as it is going to get.
+    var k = Math.max(0.82, have / need);
+    row.style.setProperty('transform', 'scale(' + k.toFixed(3) + ')');
+    row.style.setProperty('transform-origin', 'center');
+  }
+}
+
 function renderNowPlaying() {
   if (!currentSong) return;
   var np = document.getElementById('nowPlaying');
@@ -5380,12 +5436,23 @@ function renderNowPlaying() {
     + '</div>'
     + '<div class="np-times"><span>' + fmtTime(currentTime) + '</span><span>' + fmtTime(duration) + '</span></div>'
     + '</div>'
+    // Transport on its own line, the two mode buttons under it. Sharing one
+    // row meant the labels had to fit in a fixed 62px beside the transport,
+    // and Android's font size setting scales text in a WebView: at 115% and
+    // up "Repeat 1" was already being cut off, and anyone who turns text up
+    // is the last person who should be given a clipped word. Their own row
+    // gives them the width to grow and the height to be hit, and spends some
+    // of the empty space that sat under the controls.
+    // Repeat and Shuffle belong either side of the transport, next to the
+    // forward and back buttons, and they stay there. _npFitControls() makes
+    // the row fit around them rather than moving them.
     + '<div class="np-main-controls">'
     + '<button id="npRepeat" class="np-pill' + (repeatMode !== 'off' ? ' active' : '')
     + '" aria-pressed="' + (repeatMode !== 'off') + '">' + repeatPillLabel() + '</button>'
-    + '<button id="npPrev" class="np-ctrl np-skip">&#9198;</button>'
-    + '<button class="np-play-btn' + (isPlaying ? ' is-playing' : '') + '" id="npPlay">' + (isPlaying ? '&#10074;&#10074;' : '&#9654;') + '</button>'
-    + '<button id="npNext" class="np-ctrl np-skip">&#9197;</button>'
+    + '<button id="npPrev" class="np-ctrl np-skip" aria-label="Previous track">&#9198;</button>'
+    + '<button class="np-play-btn' + (isPlaying ? ' is-playing' : '') + '" id="npPlay"'
+    + ' aria-label="' + (isPlaying ? 'Pause' : 'Play') + '">' + (isPlaying ? '&#10074;&#10074;' : '&#9654;') + '</button>'
+    + '<button id="npNext" class="np-ctrl np-skip" aria-label="Next track">&#9197;</button>'
     + '<button id="npShuffle" class="np-pill' + (isShuffled ? ' active' : '')
     + '" aria-pressed="' + isShuffled + '">Shuffle</button>'
     + '</div>'
@@ -5395,6 +5462,7 @@ function renderNowPlaying() {
   html += '</div>';  // end np-content
 
   np.innerHTML = html;
+  _npFitControls();
   _lyricItems = null; // new DOM nodes — invalidate cached NodeList
   if (lyricsVisible) updateSyncedLyrics(currentTime); // jump to current position immediately
 
@@ -5450,6 +5518,13 @@ function renderNowPlaying() {
   document.getElementById('npPlay').addEventListener('touchstart', function() { _haptic(55); }, { passive: true });
   document.getElementById('npPrev').addEventListener('touchstart', function() { _haptic(35); }, { passive: true });
   document.getElementById('npNext').addEventListener('touchstart', function() { _haptic(35); }, { passive: true });
+  // The other controls on this screen buzzed for nothing, which read as the
+  // tap not landing. Lighter than the transport: these change a setting
+  // rather than the music.
+  ['npRepeat', 'npShuffle', 'npFav'].forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('touchstart', function() { _haptic(25); }, { passive: true });
+  });
   document.getElementById('npMenuBtn').onclick = function() { openNowPlayingMenu(); };
   document.getElementById('npRepeat').onclick = function() {
     repeatMode = repeatMode === 'off' ? 'all' : repeatMode === 'all' ? 'one' : 'off';
